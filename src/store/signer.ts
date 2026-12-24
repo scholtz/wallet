@@ -18,6 +18,7 @@ import { hdSignTransactionBytes } from "../scripts/encoding/hdWallet";
 import { falconSignTransaction } from "../scripts/encoding/falcon";
 import { assertLiquidChallenge } from "../scripts/liquid/guards";
 import { pickSigningEnv } from "../scripts/signingEnv";
+import { toKeyBytes } from "../scripts/walletPersist";
 import {
   Arc60Error,
   computeArc60Digest,
@@ -621,20 +622,8 @@ const actions: ActionTree<SignerState, RootState> = {
     if (!rawPublicKey || !rawPrivateKey) {
       throw new Error("Falcon key material was not found for this account");
     }
-    // Persisted wallets round-trip through JSON, which turns Uint8Array into a
-    // plain index-keyed object (same normalization getSK/signMultisigBySk do).
-    const publicKey =
-      rawPublicKey instanceof Uint8Array
-        ? rawPublicKey
-        : Uint8Array.from(
-            Object.values(rawPublicKey as Record<string, number>),
-          );
-    const privateKey =
-      rawPrivateKey instanceof Uint8Array
-        ? rawPrivateKey
-        : Uint8Array.from(
-            Object.values(rawPrivateKey as Record<string, number>),
-          );
+    const publicKey = toKeyBytes(rawPublicKey);
+    const privateKey = toKeyBytes(rawPrivateKey);
     const signedBytes = await falconSignTransaction(payload.tx, {
       publicKey,
       privateKey,
@@ -718,7 +707,8 @@ const actions: ActionTree<SignerState, RootState> = {
     if (signerAccount.sk) {
       const sk: Uint8Array | null = await dispatch(
         "wallet/getSK",
-        { addr: signerAccount.addr },
+        // The network of the request, so a rekey on the selected one picks no other key.
+        { addr: signerAccount.addr, env },
         { root: true },
       );
       if (!sk) {

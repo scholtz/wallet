@@ -1,0 +1,260 @@
+// What a user can see before signing (AW-2026-125, -126) and what stays behind when a dApp session
+// ends (AW-2026-133). Requests are put in the store the way the transports do; no relay is used.
+import { test, expect, type Page } from "@playwright/test";
+import algosdk from "algosdk";
+import {
+  activeAccount,
+  commitStore,
+  createBasicAccount,
+  setupFreshWallet,
+  spaNavigate,
+} from "../support/wallet";
+import { MAINNET_GENESIS_HASH, mockAccount, mockAlgod } from "../support/chain";
+
+interface StoreHost extends Element {
+  __vue_app__?: {
+    config: {
+      globalProperties: {
+        $store: {
+          state: {
+            signer: { signed: Record<string, Uint8Array> };
+            wc: { requests: object[]; signDataRequests: object[] };
+          };
+          commit: (type: string, payload?: object) => void;
+          dispatch: (type: string, payload?: object) => Promise<object | undefined>;
+        };
+      };
+    };
+  };
+}
+
+const shortAddress = (addr: string) => `${addr.slice(0, 4)}..${addr.slice(-4)}`;
+
+const suggestedParams = {
+  fee: 1000,
+  flatFee: true,
+  firstValid: 1000,
+  lastValid: 2000,
+  genesisHash: new Uint8Array(Buffer.from(MAINNET_GENESIS_HASH, "base64")),
+  genesisID: "mainnet-v1.0",
+  minFee: 1000,
+};
+
+/** An ARC-200 token transfer: the recipient and the amount are only in the arguments. */
+function arc200Transfer(sender: string, receiver: string, amount: bigint) {
+  return algosdk.makeApplicationCallTxnFromObject({
+    sender,
+    appIndex: 77,
+    onComplete: algosdk.OnApplicationComplete.NoOpOC,
+    appArgs: [
+      algosdk.ABIMethod.fromSignature("arc200_transfer(address,uint256)bool").getSelector(),
+      algosdk.ABIType.from("address").encode(receiver),
+      algosdk.ABIType.from("uint256").encode(amount),
+    ],
+    suggestedParams,
+  });
+}
+
+/** A WalletConnect v2 session with one pending payment request, without a relay. */
+async function injectWalletConnectPayment(page: Page, from: string, to: string) {
+  await page.evaluate(
+    async ([sender, receiver]) => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      if (!store) throw new Error("no store");
+      store.commit("wc/setWeb3wallet", {
+        getActiveSessions: () => ({}),
+        disconnectSession: async () => undefined,
+      });
+      const txn = await store.dispatch("algod/preparePayment", {
+        payTo: receiver,
+        payFrom: sender,
+        amount: 3_000_000,
+      });
+      store.commit("wc/addRequest", {
+        request: {
+          id: 1,
+          method: "algo_signTxn",
+          ver: "2",
+          topic: "topic-1",
+          fee: 1000,
+          transactions: [
+            { index: 0, type: "pay", from: sender, fee: 1000, asset: "", amount: 3_000_000, txn, txnB64: "" },
+          ],
+        },
+      });
+    },
+    [from, to],
+  );
+}
+
+const pending = (page: Page) =>
+  page.evaluate(() => {
+    const host = document.querySelector("#app") as StoreHost | null;
+    const state = host?.__vue_app__?.config.globalProperties.$store.state;
+    return {
+      signatures: Object.keys(state?.signer.signed ?? {}).length,
+      requests: state?.wc.requests.length,
+      signData: state?.wc.signDataRequests.length,
+    };
+  });
+
+test.describe("Review before signing", () => {
+  test.describe.configure({ timeout: 180000 });
+
+  test("a multisig proposal of an ARC-200 transfer shows who is paid and how much (AW-2026-125)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const account = await activeAccount(page);
+    const cosigner = algosdk.generateAccount().addr.toString();
+    const receiver = algosdk.generateAccount().addr.toString();
+    const params = { version: 1, threshold: 2, addrs: [account, cosigner] };
+    const txn = arc200Transfer(
+      algosdk.multisigAddress(params).toString(),
+      receiver,
+      5_000_000n,
+    );
+    const proposal = algosdk.createMultisigTransaction(txn, params);
+    await spaNavigate(page, `/sign/${account}/${Buffer.from(proposal).toString("base64url")}`);
+
+    const args = page.getByTestId("sign-app-args");
+    await expect(args).toContainText(shortAddress(receiver));
+    await expect(args).toContainText("5000000");
+    await expect(page.getByTestId("sign-app-id")).toContainText("77");
+  });
+
+  test("a transaction that belongs to a group says so (AW-2026-125)", async ({ page }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const account = await activeAccount(page);
+    const receiver = algosdk.generateAccount().addr.toString();
+    const pay = (amount: number) =>
+      algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+        sender: account,
+        receiver,
+        amount,
+        suggestedParams,
+      });
+    const [grouped] = algosdk.assignGroupID([pay(1), pay(2)]);
+    const open = (txn: algosdk.Transaction) =>
+      spaNavigate(
+        page,
+        `/sign/${account}/${Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString("base64url")}`,
+      );
+    await open(grouped);
+    await expect(page.getByTestId("sign-group")).toContainText(
+      Buffer.from(grouped.group as Uint8Array).toString("base64"),
+    );
+    // Through another page: a link always opens /sign anew.
+    await spaNavigate(page, `/account/${account}`);
+    await expect(page.locator("h1")).toContainText("Account overview");
+    await open(pay(3));
+    await expect(page.getByTestId("sign-validity")).toBeVisible();
+    await expect(page.getByTestId("sign-group")).toHaveCount(0);
+  });
+
+  test("a WalletConnect request shows amount and receiver without being opened (AW-2026-126)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const receiver = algosdk.generateAccount().addr.toString();
+    await injectWalletConnectPayment(page, address, receiver);
+    await spaNavigate(page, `/account/connect/${address}`);
+    await page.getByRole("tab", { name: /WalletConnect.*2|v2/i }).click();
+
+    const line = page.getByTestId("direct-tx-line");
+    await expect(line).toBeVisible();
+    await expect(line).toContainText("3");
+    await expect(line).toContainText(shortAddress(receiver));
+    // The row is still closed: nothing of the details is needed to see this.
+    await expect(page.locator(".detail-table")).toHaveCount(0);
+  });
+
+  test("sign-data requests open by themselves and are signed one by one (AW-2026-126)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const signer = await activeAccount(page);
+    const item = (index: number) => ({
+      index,
+      data: "e30=",
+      dataText: `{"item":${index}}`,
+      signer,
+      domain: `site-${index}.example`,
+      authenticatorData: "",
+      scope: 1,
+      encoding: "base64",
+      domainValid: true,
+    });
+    await commitStore(page, "wc/setWeb3wallet", {});
+    await commitStore(page, "wc/addSignDataRequest", {
+      request: { id: 7, method: "algo_signData", topic: "t", items: [item(0), item(1)] },
+    });
+    await spaNavigate(page, `/account/connect/${signer}`);
+    await page.getByRole("tab", { name: /WalletConnect.*2|v2/i }).click();
+
+    await expect(page.getByText("site-0.example")).toBeVisible();
+    await expect(page.getByText("site-1.example")).toBeVisible();
+    await expect(page.getByText('{"item":1}')).toBeVisible();
+    await expect(page.getByRole("button", { name: /sign all/i })).toHaveCount(0);
+  });
+
+  test("the Sign all page names the receiver of every transfer (AW-2026-126)", async ({ page }) => {
+    await mockAccount(page);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const receiver = algosdk.generateAccount().addr.toString();
+    await page.evaluate(
+      async ([sender, to]) => {
+        const host = document.querySelector("#app") as StoreHost | null;
+        const store = host?.__vue_app__?.config.globalProperties.$store;
+        const tx = await store?.dispatch("algod/preparePayment", {
+          payTo: to,
+          payFrom: sender,
+          amount: 1_000_000,
+        });
+        await store?.dispatch("signer/toSignArray", { txs: [tx] });
+      },
+      [address, receiver],
+    );
+    await spaNavigate(page, "/signAll");
+    await expect(page.getByTestId("signall-receiver")).toContainText(shortAddress(receiver));
+  });
+
+  test("ending a session drops its requests and unsent signatures (AW-2026-133)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const receiver = algosdk.generateAccount().addr.toString();
+    await injectWalletConnectPayment(page, address, receiver);
+    await commitStore(page, "wc/addSignDataRequest", {
+      request: { id: 8, method: "algo_signData", topic: "topic-1", items: [] },
+    });
+    await commitStore(page, "wc/addSignDataRequest", {
+      request: { id: 9, method: "algo_signData", topic: "another-topic", items: [] },
+    });
+    await spaNavigate(page, `/account/connect/${address}`);
+    await page.getByRole("tab", { name: /WalletConnect.*2|v2/i }).click();
+    await page.getByRole("button", { name: /^sign/i }).first().click();
+    await expect.poll(async () => (await pending(page)).signatures).toBe(1);
+
+    await page.evaluate(async () => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      await host?.__vue_app__?.config.globalProperties.$store.dispatch("wc/disconnectSession", {
+        topic: "topic-1",
+      });
+    });
+    // The request of the other session stays.
+    expect(await pending(page)).toEqual({ signatures: 0, requests: 0, signData: 1 });
+  });
+});

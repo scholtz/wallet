@@ -8,6 +8,7 @@ import type { ActionTree, MutationTree } from "vuex";
 import wc from "../shared/wc";
 import { requestTxIds } from "../scripts/requestSignatures";
 import WCKeyValueStore from "../shared/WCKeyValueStore";
+import { createWalletConnectSessions } from "../shared/wcLifecycle";
 import type { RootState } from "./index";
 import type { GenesisNetwork } from "./publicData";
 import { bytesToBase64, type Arc60StdSigData } from "../scripts/encoding/arc60";
@@ -94,6 +95,9 @@ interface SignDataItemPayload {
 
 type SignedTxnMap = Record<string, Uint8Array | null | undefined>;
 
+/** The WalletKit clients of the open wallet; all are closed for good on logout (AW-2026-132). */
+const sessions = createWalletConnectSessions();
+
 const ensureNumericId = (value: number | string): number => {
   const parsed = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(parsed)) {
@@ -152,9 +156,10 @@ const state = (): WcState => ({
 });
 
 const mutations: MutationTree<WcState> = {
+  /** Drops the WalletConnect v1 connectors and their requests; v2 requests stay (AW-2026-133). */
   clear(currentState) {
     currentState.connectors.length = 0;
-    currentState.requests.length = 0;
+    currentState.requests = currentState.requests.filter((r) => String(r.ver) === "2");
   },
   addConnector(currentState, connector: ConnectorRecord) {
     currentState.connectors.push(connector);
@@ -289,10 +294,14 @@ const actions: ActionTree<WcState, RootState> = {
       storage: store,
     });
 
+    const session = sessions.open(core, store);
     const web3wallet = await WalletKit.init({
       core,
       metadata: walletConnectMetadata,
     });
+    // Also covers a wallet closed while the client was starting (onClose then runs at once).
+    session.onClose(() => web3wallet.events.removeAllListeners());
+    if (session.closed) return;
 
     commit("setWeb3wallet", web3wallet);
 
@@ -303,14 +312,12 @@ const actions: ActionTree<WcState, RootState> = {
     });
 
     web3wallet.on("session_delete", async (event) => {
-      // The session is gone, so its pending requests can no longer be answered: drop them and
-      // the signatures cached for them (AW-2026-116).
-      const gone = (rootState.wc.requests ?? []).filter(
-        (r) => String(r.ver) === "2" && r.topic === event?.topic,
-      );
-      commit("signer/forgetSigned", requestTxIds(gone), { root: true });
-      gone.forEach((r) => commit("removeRequest", r.id));
+      await dispatch("dropRequests", { topic: event?.topic });
       await dispatch("refreshActiveSessions");
+    });
+
+    web3wallet.on("session_request_expire", async (event) => {
+      await dispatch("dropRequests", { id: event?.id });
     });
 
     web3wallet.on("session_request", async (sessionRequest) => {
@@ -570,6 +577,24 @@ const actions: ActionTree<WcState, RootState> = {
     commit("removeSessionProposal", payload.id);
     await dispatch("refreshActiveSessions");
   },
+  /**
+   * Pending v2 requests that can no longer be answered - their session is gone (whoever closed
+   * it) or they expired - are dropped with the signatures cached for them, so the same bytes sent
+   * again do not appear as already signed (AW-2026-116, AW-2026-133).
+   */
+  async dropRequests(
+    { commit, state },
+    { topic, id }: { topic?: string; id?: number | string }
+  ) {
+    const matches = (r: { id: number | string; topic: string }) =>
+      topic !== undefined ? r.topic === topic : id !== undefined && String(r.id) === String(id);
+    const gone = state.requests.filter((r) => String(r.ver) === "2" && matches(r));
+    commit("signer/forgetSigned", requestTxIds(gone), { root: true });
+    gone.forEach((r) => commit("removeRequest", r.id));
+    state.signDataRequests
+      .filter(matches)
+      .forEach((r) => commit("removeSignDataRequest", r.id));
+  },
   async refreshActiveSessions({ commit, state }) {
     const { web3wallet } = state;
     if (!web3wallet) {
@@ -598,13 +623,18 @@ const actions: ActionTree<WcState, RootState> = {
     if (!web3wallet) {
       throw new Error("WalletConnect session is not initialized");
     }
-    await web3wallet.disconnectSession({
-      topic,
-      reason: {
-        code: 6000,
-        message: "User disconnected.",
-      },
-    });
+    try {
+      await web3wallet.disconnectSession({
+        topic,
+        reason: {
+          code: 6000,
+          message: "User disconnected.",
+        },
+      });
+    } finally {
+      // The library sends `session_delete` only when the other side disconnects (AW-2026-133).
+      await dispatch("dropRequests", { topic });
+    }
     await dispatch("refreshActiveSessions");
   },
   async enableWc1({ commit }) {
@@ -818,22 +848,13 @@ const actions: ActionTree<WcState, RootState> = {
    * gates its Enable button on `state.wc.web3wallet` being null, so a
    * stale, never-cleared instance skipped re-init entirely.
    */
-  async reset({ commit, state }) {
+  async reset({ commit }) {
     // Commit the reset unconditionally and first: state must be wiped even
     // if best-effort teardown below throws or (worse) hangs on a network
     // call, since a stuck relay-close must never block logout / leave the
     // stale instance sitting in state.
-    const { web3wallet } = state;
     commit("reset");
-    if (web3wallet) {
-      try {
-        web3wallet.core.relayer.transportClose().catch((err: unknown) => {
-          console.error("Failed to close WalletConnect relay transport", err);
-        });
-      } catch (err) {
-        console.error("Failed to close WalletConnect relay transport", err);
-      }
-    }
+    sessions.closeAll();
   },
   async cancelSignDataRequest(
     { commit, state },

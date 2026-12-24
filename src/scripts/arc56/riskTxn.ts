@@ -24,6 +24,28 @@ export const isSensitiveAppCall = (txn: algosdk.Transaction): boolean => {
   );
 };
 
+// A payment or asset transfer out of one of the wallet's accounts to anyone but the account itself
+// or an application called in the same request. The registry verdict covers the called contracts
+// only, so such a request is not presented as trusted (AW-2026-126).
+export const movesFundsElsewhere = (
+  txns: algosdk.Transaction[],
+  ownAddresses: ReadonlySet<string>,
+): boolean => {
+  const called = new Set(
+    txns
+      .map((txn) => BigInt(txn.applicationCall?.appIndex ?? 0))
+      .filter((appIndex) => appIndex > 0n)
+      .map((appIndex) => algosdk.getApplicationAddress(appIndex).toString()),
+  );
+  return txns.some((txn) => {
+    const move = txn.payment ?? txn.assetTransfer;
+    if (!move || BigInt(move.amount ?? 0) === 0n) return false;
+    const sender = txn.sender.toString();
+    const receiver = move.receiver.toString();
+    return ownAddresses.has(sender) && receiver !== sender && !called.has(receiver);
+  });
+};
+
 // Close-outs, rekeys away from the sender, clawbacks, freezes, asset
 // reconfiguration/destruction and key registrations move funds or control
 // regardless of which contract is being called. A self-rekey or zero

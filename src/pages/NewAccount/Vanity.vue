@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import MainLayout from "../../layouts/Main.vue";
 import AlgorandAddress from "@/components/AlgorandAddress.vue";
-import { onMounted, reactive } from "vue";
+import { onBeforeUnmount, onMounted, reactive } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -137,13 +137,17 @@ async function confirmCreate() {
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
 });
-const createVanityStopClick = async () => {
+const createVanityStopClick = () => {
   state.vanityRunning = false;
 
   for (const worker of state.vanityThreads) {
     worker.terminate();
   }
+  state.vanityThreads = [];
 };
+// A search nobody is watching must not go on: every result it reports keeps the wallet unlocked
+// (AW-2026-137).
+onBeforeUnmount(createVanityStopClick);
 
 const createVanityStartClick = async () => {
   try {

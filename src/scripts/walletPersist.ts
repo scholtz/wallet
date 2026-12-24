@@ -11,6 +11,53 @@ export interface PersistableWallet<A extends { addr: string }> {
   wc: Record<string, string>;
 }
 
+/** Key bytes as held in memory, or what JSON made of them (`{"0": 1, "1": 2, ...}`). */
+export type StoredKeyBytes = Uint8Array | number[] | Record<string, number>;
+
+/** The fields that let an account sign; a watch-only entry has none of them. */
+export interface SigningMaterialLike {
+  addr: string;
+  type?: string;
+  sk?: StoredKeyBytes;
+  params?: object;
+  hdMnemonic?: string;
+  falconMnemonic?: string;
+  falconPrivateKey?: StoredKeyBytes;
+}
+
+/** A watch-only entry: an address with no key, type or multisig parameters of its own. */
+export const isWatchOnlyAccount = (account: SigningMaterialLike): boolean =>
+  !account.type &&
+  !account.sk &&
+  !account.params &&
+  !account.hdMnemonic &&
+  !account.falconMnemonic &&
+  !account.falconPrivateKey;
+
+/** Whether there are key bytes, in whichever form they are stored (AW-2026-129). */
+export const hasKeyBytes = (value: StoredKeyBytes | undefined): boolean =>
+  !!value && typeof value === "object" && Object.keys(value).length > 0;
+
+/** Key bytes as a `Uint8Array`, whether or not they went through JSON (AW-2026-128). */
+export const toKeyBytes = (value: StoredKeyBytes): Uint8Array =>
+  value instanceof Uint8Array ? value : Uint8Array.from(Object.values(value));
+
+/**
+ * Turns the key fields of an account read back from the encrypted record into `Uint8Array`s, in
+ * place: JSON stores a byte array as a plain object, which has no `length` and which
+ * `new Uint8Array(...)` silently reads as empty (AW-2026-128).
+ */
+export function restoreKeyBytes(account: {
+  sk?: StoredKeyBytes;
+  falconPublicKey?: StoredKeyBytes;
+  falconPrivateKey?: StoredKeyBytes;
+}): void {
+  for (const field of ["sk", "falconPublicKey", "falconPrivateKey"] as const) {
+    const value = account[field];
+    if (value && typeof value === "object") account[field] = toKeyBytes(value);
+  }
+}
+
 /**
  * Merge this tab's accounts with the persisted ones so a stale tab neither erases an account
  * another tab created nor resurrects one another tab deleted (AW-2026-059). `known` is the set of
@@ -18,15 +65,16 @@ export interface PersistableWallet<A extends { addr: string }> {
  * - persisted, not in memory, not in `known`: added elsewhere, kept;
  * - in memory and in `known` but no longer persisted: deleted elsewhere, dropped;
  * - in memory, never persisted: new in this tab, kept.
- * This tab's copy wins for accounts present on both sides (AW-2026-073, accepted: secret key
- * fields are fixed when an account is created; what a stale save can undo is newer metadata such as
- * a name, a hidden flag or the cached rekey data, which `wallet/syncAccountSigner` refreshes).
+ * This tab's copy wins for accounts present on both sides (AW-2026-073, accepted: what a stale
+ * save can undo is newer metadata such as a name, a hidden flag or the cached rekey data, which
+ * `wallet/syncAccountSigner` refreshes). The one exception is a watch-only copy: it never replaces
+ * a persisted one that can sign, because another tab imported the key meanwhile (AW-2026-130).
  * A persisted list that is empty is not trusted for dropping: a stale tab then re-adds accounts
  * another tab deleted. That is deliberate: losing a key the user still needs is worse than
  * a deleted one lingering until they delete it again. Legacy persisted entries whose
  * address is not a string cannot be compared and are ignored (openWallet normalized them).
  */
-export function mergePrivateAccounts<A extends { addr: string }>(
+export function mergePrivateAccounts<A extends SigningMaterialLike>(
   memory: A[],
   persisted: A[] | undefined,
   known: ReadonlySet<string>,
@@ -47,13 +95,23 @@ export function mergePrivateAccounts<A extends { addr: string }>(
   const kept = trustworthy
     ? memory.filter((a) => !(known.has(a.addr) && !persistedAddrs.has(a.addr)))
     : memory;
+  const signable = new Map(
+    persisted.filter((a) => !isWatchOnlyAccount(a)).map((a) => [a.addr, a] as const),
+  );
+  let upgraded = false;
+  const current = kept.map((a) => {
+    const stored = isWatchOnlyAccount(a) ? signable.get(a.addr) : undefined;
+    if (!stored) return a;
+    upgraded = true;
+    return stored;
+  });
   const have = new Set(kept.map((a) => a.addr));
   const added = persisted.filter(
     (a) => typeof a.addr === "string" && !have.has(a.addr) && !known.has(a.addr),
   );
-  return kept.length === memory.length && added.length === 0
+  return kept.length === memory.length && added.length === 0 && !upgraded
     ? memory
-    : [...kept, ...added];
+    : [...current, ...added];
 }
 
 /**
@@ -167,20 +225,20 @@ export function validateWalletBlob(
 /** The fields of an account that decide whether deleting it destroys a secret (AW-2026-119). */
 export interface DeletableAccountLike {
   addr: string;
-  sk?: Uint8Array;
+  sk?: StoredKeyBytes;
   hdMnemonic?: string;
   hdRootAddr?: string;
   falconMnemonic?: string;
-  falconPrivateKey?: Uint8Array;
+  falconPrivateKey?: StoredKeyBytes;
 }
 
 /** Whether the account stores its own key material (deleting it loses the only local copy). */
 export function accountHoldsSecret(account: DeletableAccountLike): boolean {
   return !!(
-    (account.sk && account.sk.length > 0) ||
+    hasKeyBytes(account.sk) ||
     account.hdMnemonic ||
     account.falconMnemonic ||
-    (account.falconPrivateKey && account.falconPrivateKey.length > 0)
+    hasKeyBytes(account.falconPrivateKey)
   );
 }
 

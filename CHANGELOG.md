@@ -2,6 +2,16 @@
 
 This document tracks the evolution of AWallet, an open-source Algorand wallet, since its first commit in May 2021. It is a running history of the features that have shipped over time, written for people who use the wallet rather than people who build it.
 
+## 2026-12
+
+- Fixed exporting the recovery phrase and the Shamir backup of basic accounts: after the wallet had been closed and opened again, both failed with an error. If you could not back up an account because of this, please do it now from the account's Export page.
+- The signing page now shows what is inside a smart contract call: the method and its arguments (for example who receives an ARC-200 token and how much), and the accounts, assets, applications and storage boxes it uses. It also tells you when a transaction belongs to a group, and in which rounds it is valid.
+- Requests from apps over WalletConnect and Liquid Auth now show the amount, asset and receiver of every transaction right next to the "Sign all" button, and the "Sign all" page has a receiver column. Requests to sign data (logins) open by themselves and are signed one by one. A contract's "trusted" badge is no longer shown when the same request also sends funds to somebody else.
+- Deleting a basic account asks for your password again also after the wallet was closed and reopened. An account you imported in one browser tab is no longer replaced by the watch-only entry of another tab, and closing the wallet while it is being saved no longer loses anything or leaves accounts in memory.
+- Ending a WalletConnect session drops its waiting requests and unsent signatures, and closing the wallet ends its WalletConnect connections for good.
+- Switching network no longer sends the access token of your own node to the new network's node, and the wallet refuses to build a transaction when the node reports a round far in the future.
+- Creating a multisig account now points out mistyped addresses instead of leaving them out, and warns about repeated ones. Scanning a payment QR code for a token keeps its amount. A recovery phrase shown on the Export page disappears when the wallet closes, and searching for a vanity address no longer keeps the wallet open after you leave the page.
+
 ## 2026-11
 
 - New asset manager for the tokens (ASA) your accounts created (any other asset can be opened by its ID): freeze and unfreeze holders, claw back units from a holder, change the manager, reserve, freeze and clawback addresses, or destroy an asset once its whole supply is back with the creator. Each action is signed by the asset's role address, also when that is a multisig, Ledger or Falcon account (through the "Sign all" page), and clearing a role or destroying an asset asks for confirmation first. Open it from an account's Actions page or the account menu (Asset manager > Manage assets).

@@ -18,9 +18,13 @@ import {
   MIN_PASSWORD_LENGTH,
   accountDeletionBlocker,
   accountHoldsSecret,
+  isWatchOnlyAccount,
   mergePrivateAccounts,
   removeAccountByAddr,
+  restoreKeyBytes,
   serializePersistedWallet,
+  toKeyBytes,
+  type PersistableWallet,
   validateNewPassword,
   validateWalletBlob,
 } from "@/scripts/walletPersist";
@@ -404,6 +408,24 @@ const rememberAddresses = (addresses: string[]) => {
   knownAddresses = new Set(addresses);
 };
 
+/**
+ * Counts the times a wallet was closed in this tab. Work that started in one session (a save waits
+ * for the database and the key derivation) must not write its result into the next one, or put
+ * decrypted accounts back into a locked wallet (AW-2026-131).
+ */
+let walletSession = 0;
+/** Refuses to add an account derived for a wallet that was closed meanwhile (AW-2026-131). */
+const assertSameSession = (session: number) => {
+  if (session !== walletSession) {
+    throw new Error("The wallet was closed in the meantime.");
+  }
+};
+/** Ends the session; run together with the `logout` commit, with no await in between. */
+const endWalletSession = () => {
+  walletSession++;
+  knownAddresses = new Set();
+};
+
 /** Toasts and returns true when `pass` is not acceptable as a new wallet password (AW-2026-066). */
 const rejectWeakPassword = (
   dispatch: (type: string, payload: string, options: { root: true }) => unknown,
@@ -421,11 +443,19 @@ const rejectWeakPassword = (
   return true;
 };
 
+/** The accounts and settings a save writes, and the addresses this tab knew to be stored. */
+interface SaveSource {
+  wallet: PersistableWallet<WalletAccount>;
+  known: ReadonlySet<string>;
+}
+
 interface MergedWallet {
   data: string;
   privateAccounts: WalletAccount[];
   added: WalletAccount[];
   removed: string[];
+  /** Watch-only accounts of this tab whose key another tab imported (AW-2026-130). */
+  upgraded: WalletAccount[];
   /** Addresses of the merged list at serialize time (a snapshot, not the live array). */
   addresses: string[];
 }
@@ -437,7 +467,7 @@ interface MergedWallet {
  * read - never falls back to overwriting it.
  */
 const serializeWalletMergingSharedItems = async (
-  wallet: WalletState,
+  source: () => SaveSource,
   persistedData: string,
   persistedPass: string
 ): Promise<MergedWallet> => {
@@ -451,12 +481,20 @@ const serializeWalletMergingSharedItems = async (
     console.error("Could not read the stored wallet before saving", error);
     throw new PersistedWalletUnreadableError();
   }
+  // Read only now: accounts created while decrypting are included, and a wallet closed meanwhile
+  // is taken from its snapshot instead of the emptied store.
+  const { wallet, known } = source();
   const wc = mergeSharedWcItems(wallet.wc, persisted.wc);
-  const beforeAddrs = new Set(wallet.privateAccounts.map((a) => a.addr));
+  if (Array.isArray(persisted.privateAccounts)) {
+    for (const account of persisted.privateAccounts) {
+      if (account && typeof account === "object") restoreKeyBytes(account);
+    }
+  }
+  const before = new Map(wallet.privateAccounts.map((a) => [a.addr, a] as const));
   const privateAccounts = mergePrivateAccounts(
     wallet.privateAccounts,
     persisted.privateAccounts,
-    knownAddresses
+    known
   );
   return {
     data: serializePersistedWallet(wallet, { wc, privateAccounts }),
@@ -464,12 +502,27 @@ const serializeWalletMergingSharedItems = async (
     addresses: privateAccounts.map((a) => a.addr),
     // What the merge changed relative to this tab: applied to the live state after the awaits,
     // so accounts created meanwhile are not overwritten.
-    added: privateAccounts.filter((a) => !beforeAddrs.has(a.addr)),
-    removed: [...beforeAddrs].filter(
+    added: privateAccounts.filter((a) => !before.has(a.addr)),
+    upgraded: privateAccounts.filter((a) => {
+      const own = before.get(a.addr);
+      return !!own && isWatchOnlyAccount(own) && !isWatchOnlyAccount(a);
+    }),
+    removed: [...before.keys()].filter(
       (addr) => !privateAccounts.some((a) => a.addr === addr)
     ),
   };
 };
+
+/** What a save writes, detached from the store: `logout` replaces these fields. */
+const snapshotWallet = (wallet: WalletState): SaveSource => ({
+  wallet: {
+    privateAccounts: [...wallet.privateAccounts],
+    lastPayTo: wallet.lastPayTo,
+    lastActiveAccount: wallet.lastActiveAccount,
+    wc: { ...wallet.wc },
+  },
+  known: knownAddresses,
+});
 
 /** Serializes wallet-record writes across tabs (Web Locks); a plain call where unsupported. */
 const withWalletWriteLock = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -484,15 +537,6 @@ const getRequiredLocalStorage = (key: string): string => {
   }
   return value;
 };
-/** A watch-only entry: an address with no key, type or multisig parameters of its own. */
-const isWatchOnly = (account: WalletAccount): boolean =>
-  !account.type &&
-  !account.sk &&
-  !account.params &&
-  !account.hdMnemonic &&
-  !account.falconMnemonic &&
-  !account.falconPrivateKey;
-
 /**
  * Adds an account unless one with the same address is already in the wallet. A second copy
  * would survive "delete account" and shadow the first one (AW-2026-089), so every way of adding
@@ -506,7 +550,7 @@ const pushNewAccount = (state: WalletState, account: WalletAccount): void => {
     state.privateAccounts.push(account);
     return;
   }
-  if (isWatchOnly(state.privateAccounts[index]) && !isWatchOnly(account)) {
+  if (isWatchOnlyAccount(state.privateAccounts[index]) && !isWatchOnlyAccount(account)) {
     // Keep what was loaded for the watched address so it need not be fetched again.
     const watched = state.privateAccounts[index];
     state.privateAccounts.splice(index, 1, { ...account, data: account.data ?? watched.data });
@@ -878,8 +922,18 @@ const mutations: MutationTree<WalletState> = {
   // which would drop an account created while the save was awaiting).
   applyAccountMerge(
     state,
-    { added, removed }: { added: WalletAccount[]; removed: string[] }
+    {
+      added,
+      removed,
+      upgraded,
+    }: { added: WalletAccount[]; removed: string[]; upgraded: WalletAccount[] }
   ) {
+    for (const account of upgraded) {
+      const index = state.privateAccounts.findIndex((a) => a.addr === account.addr);
+      if (index !== -1 && isWatchOnlyAccount(state.privateAccounts[index])) {
+        state.privateAccounts.splice(index, 1, account);
+      }
+    }
     for (const account of added) {
       if (!state.privateAccounts.some((a) => a.addr === account.addr)) {
         state.privateAccounts.push(account);
@@ -908,6 +962,8 @@ const mutations: MutationTree<WalletState> = {
             acct.addr = obj.toString();
           }
         }
+        // JSON turned the key bytes into plain objects (AW-2026-128).
+        restoreKeyBytes(acct);
       }
       state.privateAccounts = accts;
     } else {
@@ -1030,7 +1086,7 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         continue;
       }
       if (account.sk) {
-        return Uint8Array.from(Object.values(account.sk));
+        return Uint8Array.from(toKeyBytes(account.sk));
       }
       return undefined;
     }
@@ -1077,8 +1133,11 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     } catch (err) {
       console.error("Failed to reset wcClient module state", err);
     }
-    knownAddresses = new Set();
-    await commit("logout");
+    // Together and without an await: a save that is still running belongs to the old session.
+    endWalletSession();
+    commit("logout");
+    // Again, last: something signed during the awaits above may have derived keys once more.
+    clearDerivedKeys();
   },
   async prolong({ commit }) {
     await commit("prolong");
@@ -1225,11 +1284,14 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     // Deleting an account that holds its own key is as irreversible as destroying the wallet: the
     // password is required again, so an unattended unlocked session cannot do it (AW-2026-119).
     const target = accounts.find((a) => a.addr === addr);
+    const session = walletSession;
     if (target && accountHoldsSecret(target)) {
       if (!pass || !(await dispatch("checkPassword", { pass }))) {
         dispatch("toast/openError", "Wrong password", { root: true });
         return false;
       }
+      // Closed while the password was checked: nothing is deleted (AW-2026-131).
+      if (session !== walletSession) return false;
     }
     const removedIndex = accounts.findIndex((a) => a.addr === addr);
     // Every copy of the address is removed, so every copy is put back.
@@ -1238,6 +1300,8 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     const restoreRemoved = () => {
       const current = this.state.wallet.privateAccounts;
       if (!removed.length || current.some((a) => a.addr === addr)) return;
+      // The wallet was closed meanwhile: never put a key back into a locked wallet (AW-2026-131).
+      if (session !== walletSession) return;
       const next = [...current];
       next.splice(Math.min(removedIndex, next.length), 0, ...removed);
       commit("setPrivateAccounts", next);
@@ -1290,6 +1354,7 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       throw Error("Plase set account name");
     }
     try {
+      const session = walletSession;
       const init = `ARC-0076-${email}-${password}-0-PBKDF2-999999`;
       const salt = `ARC-0076-${email}-0-PBKDF2-999999`;
       const iterations = 999999;
@@ -1316,7 +1381,8 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       const uint8 = new Uint8Array(masterBits);
       const mnemonic = algosdk.mnemonicFromSeed(uint8);
       const genAccount = algosdk.mnemonicToSecretKey(mnemonic);
-      await await commit("addEmailPasswordAccount", {
+      assertSameSession(session);
+      await commit("addEmailPasswordAccount", {
         name,
         savePassword,
         email,
@@ -1360,7 +1426,9 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         throw Error("Mnemonic is not a valid BIP-39 phrase");
       }
       const hdAccountIndex = accountIndex ?? 0;
+      const session = walletSession;
       const addr = await hdDeriveAddress(finalMnemonic, hdAccountIndex, 0);
+      assertSameSession(session);
       await commit("addHdWalletAccount", {
         name,
         addr,
@@ -1403,7 +1471,9 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       if (!isValidFalconMnemonic(finalMnemonic)) {
         throw Error("Mnemonic is not a valid 25-word Algorand phrase");
       }
+      const session = walletSession;
       const keyPair = await falconKeyPairFromMnemonic(finalMnemonic);
+      assertSameSession(session);
       const addr = falconAddressFromPublicKey(keyPair.publicKey);
       const exists = this.state.wallet.privateAccounts.some(
         (a) => a.addr === addr
@@ -1467,11 +1537,13 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       if (exists) {
         throw Error("This iteration has already been generated");
       }
+      const session = walletSession;
       const addr = await hdDeriveAddress(
         rootAccount.hdMnemonic,
         hdAccountIndex,
         0
       );
+      assertSameSession(session);
       await commit("addHdWalletChildAccount", {
         name,
         addr,
@@ -1803,6 +1875,7 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     if (rejectWeakPassword(dispatch, passw2)) return;
     // Verify the old password without reopening the wallet: reopening would replace the
     // in-memory accounts and discard one that is not saved yet.
+    const session = walletSession;
     const check = await dispatch("checkPassword", { pass: passw1 });
     if (!check) {
       dispatch("toast/openError", "Password is incorrect", {
@@ -1812,9 +1885,10 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     }
 
     const saved = await withWalletWriteLock(async () => {
-      const walletRecord = await db.wallets.get({
-        name: this.state.wallet.name,
-      });
+      // The wallet was closed while the password was checked: nothing is changed (AW-2026-131).
+      if (session !== walletSession) return false;
+      const snapshot = snapshotWallet(this.state.wallet);
+      const walletRecord = await db.wallets.get({ name });
       if (!walletRecord || walletRecord.id === undefined) {
         dispatch("toast/openError", "Wallet record not found", {
           root: true,
@@ -1826,7 +1900,10 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       let merged: Awaited<ReturnType<typeof serializeWalletMergingSharedItems>>;
       try {
         merged = await serializeWalletMergingSharedItems(
-          this.state.wallet,
+          () =>
+            session === walletSession
+              ? { wallet: this.state.wallet, known: knownAddresses }
+              : snapshot,
           walletRecord.data,
           passw1
         );
@@ -1839,6 +1916,8 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       }
       walletRecord.data = await encryptWalletData(merged.data, passw2);
       await db.wallets.update(walletRecord.id, walletRecord);
+      // Stored, but the wallet was closed meanwhile: it must not be opened again (AW-2026-131).
+      if (session !== walletSession) return true;
       commit("applyAccountMerge", merged);
       rememberAddresses(merged.addresses);
       // state.pass must wrap the new password before the lock is released: a save queued behind
@@ -1860,7 +1939,8 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       return decryptedData.toString(CryptoJS.enc.Utf8);
     };
 
-    if (!(await readSessionPassword())) {
+    const sessionPass = await readSessionPassword();
+    if (!sessionPass) {
       // password not yet initialized
       return false;
     }
@@ -1878,17 +1958,21 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     ) {
       return false; // check not to empty the wallet
     }
+    // What this save is for. If the wallet is closed before the save is done, this is still written
+    // (a new key must not be lost), but nothing goes back into the store (AW-2026-131).
+    const session = walletSession;
+    const name = this.state.wallet.name;
+    const snapshot = snapshotWallet(this.state.wallet);
+    const isCurrent = () => session === walletSession;
     return withWalletWriteLock(async () => {
       // Read inside the lock: a password change that ran just before us has re-keyed state.pass.
-      const pass = await readSessionPassword();
+      const pass = isCurrent() ? await readSessionPassword() : sessionPass;
       if (!pass) return false;
-      const walletRecord = await db.wallets.get({
-        name: this.state.wallet.name,
-      });
+      const walletRecord = await db.wallets.get({ name });
       if (!walletRecord) {
         // The record is gone (the wallet was destroyed in another window): nothing is stored any
         // more, so say so instead of letting an "account created" go unnoticed (AW-2026-119).
-        if (this.state.wallet.isOpen) {
+        if (isCurrent() && this.state.wallet.isOpen) {
           dispatch(
             "toast/openError",
             "This wallet no longer exists in this browser, so changes cannot be saved. Back up any new account and sign in again.",
@@ -1908,7 +1992,10 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         let merged: Awaited<ReturnType<typeof serializeWalletMergingSharedItems>>;
         try {
           merged = await serializeWalletMergingSharedItems(
-            this.state.wallet,
+            () =>
+              isCurrent()
+                ? { wallet: this.state.wallet, known: knownAddresses }
+                : snapshot,
             walletRecord.data,
             pass
           );
@@ -1933,6 +2020,7 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         if (walletRecord && dataencoded) {
           walletRecord.data = dataencoded;
           await db.wallets.update(walletRecord.id, walletRecord);
+          if (!isCurrent()) return true;
           // Adopt accounts another tab added, so this tab shows (and keeps saving) them.
           if (merged.privateAccounts !== this.state.wallet.privateAccounts) {
             commit("applyAccountMerge", merged);
@@ -2147,7 +2235,12 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       clearDerivedKeys();
       commit("signer/ledgerPendingReset", null, { root: true });
       commit("signer/clearSignedCache", null, { root: true });
-      knownAddresses = new Set();
+      // The live WalletConnect v1 connections of the destroyed wallet (AW-2026-137).
+      try {
+        wc.clear();
+      } catch (err) {
+        console.error("Failed to clear WalletConnect v1 state", err);
+      }
       try {
         await dispatch("direct/reset", null, { root: true });
       } catch (err) {
@@ -2166,7 +2259,9 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       } catch (err) {
         console.error("Failed to reset wcClient module state", err);
       }
+      endWalletSession();
       commit("logout");
+      clearDerivedKeys();
     }
     return true;
   },
@@ -2293,7 +2388,9 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       update: (current: unknown) => unknown;
     }
   ) {
+    const session = walletSession;
     const next = await withWalletWriteLock(async () => {
+      assertSameSession(session);
       // Read inside the lock: a password change that ran just before us has re-keyed state.pass.
       const pass = CryptoJS.AES.decrypt(
         this.state.wallet.pass,
@@ -2319,7 +2416,8 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       await db.wallets.update(record.id, record);
       return updated;
     });
-    commit("wcSetItem", { key, value: next });
+    // Stored, but the wallet was closed meanwhile: not into the next one's store (AW-2026-131).
+    if (session === walletSession) commit("wcSetItem", { key, value: next });
     return next;
   },
   async wcRemoveItem({ dispatch, commit }, { key }: { key: string }) {

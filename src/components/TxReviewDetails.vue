@@ -145,7 +145,21 @@
           {{ rejectVersion }}
         </div>
       </div>
+      <TxAppCallContents
+        :txn="appTransaction"
+        :current-index="currentIndex"
+        :group-transactions="groupTransactions"
+      />
     </template>
+    <div v-if="group" class="field grid">
+      <label class="col-12 mb-2 md:col-2 md:mb-0 font-bold">{{ $t("connect.group") }}</label>
+      <div class="col-12 md:col-10" data-testid="sign-group">
+        <code class="break-all">{{ group }}</code>
+        <Message v-if="!groupTransactions" severity="warn" class="m-0 mt-2">
+          {{ $t("connect.group_alone_warning") }}
+        </Message>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -155,6 +169,7 @@ import { useI18n } from "vue-i18n";
 import algosdk from "algosdk";
 import Message from "primevue/message";
 import AlgorandAddress from "./AlgorandAddress.vue";
+import TxAppCallContents from "./TxAppCallContents.vue";
 import {
   describeAssetConfig,
   describeKeyReg,
@@ -163,6 +178,7 @@ import {
 } from "@/scripts/txDetails";
 import {
   describeAccessList,
+  describeGroup,
   describeRejectVersion,
   describeTransfer,
   type ReviewTxnLike,
@@ -170,7 +186,12 @@ import {
 import type { DetailTxnLike } from "@/scripts/txDetails";
 
 // Structural, so a template-unwrapped ref (a deep-readonly view of a Transaction) is accepted too.
-const props = defineProps<{ txn?: (DetailTxnLike & ReviewTxnLike) | null }>();
+const props = defineProps<{
+  txn?: (DetailTxnLike & ReviewTxnLike & { group?: Uint8Array }) | null;
+  /** Position in, and the transactions of, the group when the page shows all of them. */
+  currentIndex?: number;
+  groupTransactions?: { index: number; type: string }[];
+}>();
 const { t } = useI18n();
 
 const summary = computed(() => (props.txn ? summarizeSpecialTransaction(props.txn) : undefined));
@@ -178,6 +199,10 @@ const assetConfig = computed(() => (props.txn ? describeAssetConfig(props.txn) :
 const keyReg = computed(() => (props.txn ? describeKeyReg(props.txn) : undefined));
 const lease = computed(() => (props.txn ? describeLease(props.txn) : undefined));
 const transfer = computed(() => describeTransfer(props.txn));
+const group = computed(() => describeGroup(props.txn));
+// The structural prop type only narrows what this component reads: every caller passes a decoded
+// algosdk.Transaction (Vue's template unwrapping loses the class type), which the ARC-56 decoder needs.
+const appTransaction = computed(() => props.txn as algosdk.Transaction);
 const accessList = computed(() => describeAccessList(props.txn));
 const rejectVersion = computed(() => describeRejectVersion(props.txn));
 const assetRoles = computed(() => {

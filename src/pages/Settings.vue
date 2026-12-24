@@ -340,6 +340,7 @@
 import { mapActions } from "vuex";
 import MainLayout from "../layouts/Main.vue";
 import { getWalletBrandName } from "@/scripts/branding";
+import { PUBLIC_NODE_TOKEN } from "@/scripts/nodeHosts";
 
 export default {
   components: {
@@ -452,21 +453,34 @@ export default {
         this.indexerToken = this.indexerTokenConfig;
     },
     algodHost() {
-      if (this.algodHost != this.algodHostConfig) this.updateConfig();
+      if (this.algodHost == this.algodHostConfig) return;
+      this.algodToken = this.providerToken(this.algodList, this.algodHost, this.algodToken);
+      this.updateConfig();
     },
     algodToken() {
       if (this.algodToken != this.algodTokenConfig) this.updateConfig();
     },
     participationHost() {
-      if (this.participationHost != this.participationHostConfig)
-        this.updateConfig();
+      if (this.participationHost == this.participationHostConfig) return;
+      this.participationToken = this.providerToken(
+        this.participationList,
+        this.participationHost,
+        this.participationToken,
+      );
+      this.updateConfig();
     },
     participationToken() {
       if (this.participationToken != this.participationTokenConfig)
         this.updateConfig();
     },
     indexerHost() {
-      if (this.indexerHost != this.indexerHostConfig) this.updateConfig();
+      if (this.indexerHost == this.indexerHostConfig) return;
+      this.indexerToken = this.providerToken(
+        this.indexerList,
+        this.indexerHost,
+        this.indexerToken,
+      );
+      this.updateConfig();
     },
     indexerToken() {
       if (this.indexerToken != this.indexerTokenConfig) this.updateConfig();
@@ -570,6 +584,12 @@ export default {
     },
     languageUpdated() {
       this.setLanguage(this.$i18n.locale);
+    },
+    // A listed public provider gets its own token, never the one of the previous host
+    // (AW-2026-134). A host typed by hand keeps the token next to it.
+    providerToken(list, host, current) {
+      const provider = list.find((p) => p.host === host);
+      return provider ? provider.token || PUBLIC_NODE_TOKEN : current;
     },
     updateConfig() {
       const publicListItem1 = this.publicList.find(

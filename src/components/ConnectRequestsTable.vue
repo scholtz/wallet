@@ -31,10 +31,12 @@
         :header="$t('connect.arc60.connected_app')"
       >
         <template #body="slotProps">
-          <span data-testid="request-peer">{{ requestPeerLabel(slotProps.data.topic) }}</span>
+          <span data-testid="request-peer">{{ requestPeerLabel(slotProps.data) }}</span>
         </template>
       </Column>
-      <Column v-if="compact" class="direct-summary-column">
+      <!-- What each transaction does is in the row itself on every transport: the button next to it
+           signs all of them without the details being opened (AW-2026-126). -->
+      <Column class="direct-summary-column">
         <template #body="slotProps">
           <div class="direct-tx-summary" data-testid="direct-tx-summary">
             <div class="direct-tx-count text-color-secondary">
@@ -95,7 +97,7 @@
               </li>
             </ul>
             <Message
-              v-if="hasPartialMultisig(slotProps.data)"
+              v-if="compact && hasPartialMultisig(slotProps.data)"
               severity="warn"
               class="m-0 mt-2"
               data-testid="direct-partial-msig"
@@ -103,7 +105,7 @@
               {{ $t("connect.direct.partial_msig_note") }}
             </Message>
             <Message
-              v-if="lowFalconFee(slotProps.data) !== undefined"
+              v-if="compact && lowFalconFee(slotProps.data) !== undefined"
               severity="warn"
               class="m-0 mt-2"
               data-testid="direct-falcon-fee"
@@ -1001,15 +1003,20 @@ const appSummary = (tx: TransactionWrapper) => {
 };
 
 /** The dApp (session peer) a request came from: WalletConnect topic or Liquid request id. */
-const requestPeer = (topic: string) =>
-  ns.value === "liquid"
-    ? store.state.liquid.sessions.find((s) => s.requestId === topic)?.peer
+const requestPeer = ({ topic, ver }: RequestItem) => {
+  if (ns.value === "liquid") {
+    return store.state.liquid.sessions.find((s) => s.requestId === topic)?.peer;
+  }
+  // A WalletConnect v1 request is identified by its connector (AW-2026-137).
+  return String(ver) === "1"
+    ? store.state.wc.connectors.find((c) => String(c.id) === topic)?.peer
     : store.state.wc.activeSessions.find((s) => s.topic === topic)?.peer;
+};
 /** "Name (url)" of the requesting dApp, built once per cell. */
-const requestPeerLabel = (topic: string): string => {
+const requestPeerLabel = (request: RequestItem): string => {
   if (ns.value !== "wc" && ns.value !== "liquid") return "";
-  const peer = requestPeer(topic);
-  if (!peer) return t(ns.value === "liquid" ? "connect.liquid.connected_app_unknown" : "connect.arc60.connected_app_unknown");
+  const peer = requestPeer(request);
+  if (!peer?.name && !peer?.url) return t(ns.value === "liquid" ? "connect.liquid.connected_app_unknown" : "connect.arc60.connected_app_unknown");
   return peer.name && peer.url ? `${peer.name} (${peer.url})` : peer.name || peer.url || "";
 };
 
@@ -1278,11 +1285,10 @@ const base642base64url = (input: string) =>
   input.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 /**
- * Biatec Direct: a contract create/update/delete must be looked at before it is signed. If its
+ * A contract create/update/delete must be looked at before it is signed. If its
  * details are closed, the first press only opens them (and returns true); the user then signs.
  */
 const revealLifecycleFirst = (data: RequestItem, only?: TransactionWrapper): boolean => {
-  if (!compact.value) return false;
   const own = (data.transactions ?? []).filter(
     (tx) => (!only || tx === only) && isLifecycle(appSummary(tx)) && !isForeignTransaction(tx),
   );

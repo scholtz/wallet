@@ -26,6 +26,7 @@ import { useI18n } from "vue-i18n";
 import { Buffer } from "buffer";
 import { StoredAsset } from "@/store/indexer";
 import { getErrorMessage } from "@/scripts/errors";
+import { readPendingAction } from "@/scripts/pendingScheduledAction";
 
 type FilterMode = (typeof FilterMatchMode)[keyof typeof FilterMatchMode];
 
@@ -316,9 +317,12 @@ onMounted(async () => {
   await store.dispatch("wallet/prolong");
   await loadTableData();
   try {
-    const deserialized = JSON.parse(
-      localStorage.getItem("currentAction") ?? ""
+    const deserialized = readPendingAction<ScheduledPaymentDetailState>(
+      localStorage.getItem("currentAction"),
+      store.state.config.env,
+      String(route.params.account)
     );
+    if (!deserialized) return;
     if (deserialized.selection) {
       state.selection = deserialized.selection as EscrowAssetRow;
     }

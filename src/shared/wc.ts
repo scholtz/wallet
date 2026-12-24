@@ -14,6 +14,7 @@ import {
   admitEnvelope,
   admitTransactions,
   countPending,
+  sanitizePeerMetadata,
 } from "../scripts/liquid/guards";
 import { checkTransactionGroup, findGenesisMismatch } from "../scripts/dappRequestChecks";
 import { requestTxIds } from "../scripts/requestSignatures";
@@ -99,6 +100,15 @@ const state: WalletConnectState = {
   requestById: {},
 };
 
+/** Peer metadata for display: length-capped, every field present, only https links (AW-2026-137). */
+const displayPeer = (meta: WalletConnectPeerMeta | null | undefined) =>
+  sanitizePeerMetadata({
+    url: meta?.url ?? "",
+    name: meta?.name ?? "",
+    description: meta?.description ?? "",
+    icons: meta?.icons ?? [],
+  });
+
 const toRequestKey = (id: string | number): string => String(id);
 
 const requireStore = (): Store<RootState> => {
@@ -126,7 +136,9 @@ const decodeTransactions = (
 };
 // Drops the signatures cached for a pending request that leaves the wallet (AW-2026-116).
 const forgetRequestSignatures = (store: Store<RootState>, requestKey: string): void => {
-  const request = store.state.wc.requests.find((r) => String(r.id) === String(requestKey));
+  const request = store.state.wc.requests.find(
+    (r) => String(r.ver) === "1" && String(r.id) === String(requestKey)
+  );
   store.commit("signer/forgetSigned", requestTxIds([request]), { root: true });
 };
 const removeConnector = async (id: string): Promise<void> => {
@@ -162,17 +174,10 @@ const handleSessionRequest = (
   payload: SessionRequestPayload
 ): void => {
   const store = requireStore();
-  const meta = payload.params[0]?.peerMeta ?? {};
-
   store.commit("wc/updateConnector", {
     id: connector.clientId,
     update: {
-      peer: {
-        url: meta.url,
-        name: meta.name,
-        description: meta.description,
-        icons: meta.icons,
-      },
+      peer: displayPeer(payload.params[0]?.peerMeta),
     },
   });
 
@@ -372,16 +377,10 @@ const restoreConnector = (
   addConnector(connector as WalletConnectConnector, address);
 
   const store = requireStore();
-  const meta = session.peerMeta ?? { description: "", url: "", icons: [], name: "" };
   store.commit("wc/updateConnector", {
     id: session.clientId,
     update: {
-      peer: {
-        url: meta.url,
-        name: meta.name,
-        description: meta.description,
-        icons: meta.icons,
-      },
+      peer: displayPeer(session.peerMeta),
     },
   });
 };
@@ -397,6 +396,10 @@ const clear = (): void => {
     connector.off("disconnect");
   }
 
+  // Their requests go with them, so do the signatures cached for those (AW-2026-133).
+  for (const requestKey of Object.keys(state.requestById)) {
+    forgetRequestSignatures(store, requestKey);
+  }
   state.connectorById = {};
   state.requestById = {};
 

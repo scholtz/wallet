@@ -151,6 +151,15 @@
                       {{ $filters.formatCurrency(feeLong) }}
                     </div>
                   </div>
+                  <!-- A window far in the future means the payment only becomes valid later (AW-2026-135). -->
+                  <div class="field grid" v-if="txn">
+                    <label class="col-12 mb-2 md:col-2 md:mb-0 font-bold">
+                      {{ $t("connect.validity") }}
+                    </label>
+                    <div class="col-12 md:col-10" data-testid="sign-validity">
+                      {{ txn.firstValid }} - {{ txn.lastValid }}
+                    </div>
+                  </div>
                   <div class="field grid" v-if="simulatedFee !== null">
                     <label class="col-12 mb-2 md:col-2 md:mb-0 font-bold">
                       {{ $t("pay.simulated_fee") }}

@@ -25,6 +25,7 @@ import { RootState } from "@/store";
 import { useI18n } from "vue-i18n";
 import { StoredAsset } from "@/store/indexer";
 import { getErrorMessage } from "@/scripts/errors";
+import { readPendingAction, serializePendingAction } from "@/scripts/pendingScheduledAction";
 import { assertScheduledTransactionsSafe } from "@/scripts/scheduledPaymentTxns";
 
 type FilterMode = (typeof FilterMatchMode)[keyof typeof FilterMatchMode];
@@ -341,7 +342,7 @@ const deployApp = async () => {
     state.deploying = false;
     state.txID = (txs[0] as algosdk.Transaction).txID();
     state.action = "tx-deploy";
-    localStorage.setItem("currentAction", JSON.stringify(state));
+    storePendingAction();
     router.push(`/sign/${route.params.account}/${encoded}`);
   } catch (e) {
     state.deploying = false;
@@ -350,6 +351,12 @@ const deployApp = async () => {
     await store.dispatch("toast/openError", getErrorMessage(e));
   }
 };
+
+const storePendingAction = () =>
+  localStorage.setItem(
+    "currentAction",
+    serializePendingAction(state, store.state.config.env, String(route.params.account))
+  );
 
 const continueTxDeploy = async () => {
   try {
@@ -367,7 +374,7 @@ const continueTxDeploy = async () => {
     );
 
     state.action = "tx-configure";
-    localStorage.setItem("currentAction", JSON.stringify(state));
+    storePendingAction();
 
     const txs = txsRequest.data.map((t: string) => {
       return algosdk.decodeUnsignedTransaction(
@@ -395,9 +402,12 @@ onMounted(async () => {
   await store.dispatch("wallet/prolong");
   await loadTableData();
   try {
-    const deserialized = JSON.parse(
-      localStorage.getItem("currentAction") ?? ""
+    const deserialized = readPendingAction<ScheduledPaymentsState>(
+      localStorage.getItem("currentAction"),
+      store.state.config.env,
+      String(route.params.account)
     );
+    if (!deserialized) return;
     if (deserialized.selection) {
       state.selection = deserialized.selection as ScheduledAppSummary;
     }

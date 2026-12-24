@@ -7,6 +7,11 @@ import {
   getWalletBrandUrl,
   getWalletLogo,
 } from "@/scripts/branding";
+import {
+  PUBLIC_NODE_TOKEN,
+  hostsForNetworkSwitch,
+  type NetworkHosts,
+} from "@/scripts/nodeHosts";
 
 export interface WalletConnectMetadata {
   name: string;
@@ -84,12 +89,9 @@ const state = (): ConfigState => ({
   algod: "https://mainnet-api.algonode.cloud",
   participation: "",
   indexer: "https://mainnet-idx.algonode.cloud",
-  algodToken:
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  participationToken:
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  indexerToken:
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  algodToken: PUBLIC_NODE_TOKEN,
+  participationToken: PUBLIC_NODE_TOKEN,
+  indexerToken: PUBLIC_NODE_TOKEN,
   twoFactorServer: "",
   walletConnectProjectId: "372941d972266817e1a8d1e403769ac0",
   walletConnectMetadata: {
@@ -224,7 +226,9 @@ const mutations: MutationTree<ConfigState> = {
       currentState.stageRouterEnabled = true;
     }
     const algodHost = localStorage.getItem("algodHost");
-    if (algodHost) {
+    // An empty value is stored when the selected network has no such host. It must not fall back to
+    // the default network's one after a reload (AW-2026-134).
+    if (algodHost !== null) {
       currentState.algod = algodHost;
     }
     const env = localStorage.getItem("env");
@@ -242,11 +246,11 @@ const mutations: MutationTree<ConfigState> = {
     }
 
     const participationHost = localStorage.getItem("participationHost");
-    if (participationHost) {
+    if (participationHost !== null) {
       currentState.participation = participationHost;
     }
     const indexerHost = localStorage.getItem("indexerHost");
-    if (indexerHost) {
+    if (indexerHost !== null) {
       currentState.indexer = indexerHost;
     }
 
@@ -327,6 +331,21 @@ const mutations: MutationTree<ConfigState> = {
       localStorage.setItem("indexerToken", indexerToken);
     }
   },
+  /** Replaces every host and token at once, including with an empty one (AW-2026-134). */
+  replaceHosts(currentState, hosts: Required<NetworkHosts>) {
+    currentState.algod = hosts.algod;
+    currentState.participation = hosts.participation;
+    currentState.indexer = hosts.indexer;
+    currentState.algodToken = hosts.algodToken;
+    currentState.participationToken = hosts.participationToken;
+    currentState.indexerToken = hosts.indexerToken;
+    localStorage.setItem("algodHost", hosts.algod);
+    localStorage.setItem("participationHost", hosts.participation);
+    localStorage.setItem("indexerHost", hosts.indexer);
+    localStorage.setItem("algodToken", hosts.algodToken);
+    localStorage.setItem("participationToken", hosts.participationToken);
+    localStorage.setItem("indexerToken", hosts.indexerToken);
+  },
   setLanguage(currentState, value: string) {
     currentState.language = value;
     localStorage.setItem("lang", value);
@@ -338,6 +357,8 @@ const mutations: MutationTree<ConfigState> = {
 
 interface EnvPayload {
   env: string;
+  /** Do nothing when hosts are stored by the time the nodes are known. */
+  onlyIfUnset?: boolean;
 }
 
 interface SetDevPayload {
@@ -430,6 +451,9 @@ const NETWORK_PRESETS: NetworkPreset[] = [
 const findPreset = (env: string): NetworkPreset | undefined =>
   NETWORK_PRESETS.find((preset) => preset.aliases.includes(env));
 
+/** Number of the most recent `setEnv`; see there. */
+let latestEnvSwitch = 0;
+
 const firstAvailable = (list: ProviderEntry[]): ProviderEntry | undefined =>
   list.find((entry) => !entry.registrationRequired);
 
@@ -478,7 +502,24 @@ const actions: ActionTree<ConfigState, RootState> = {
   // "mainnet-v1.0") so it's consistent everywhere env is used as a cache key
   // (wallet.ts per-network account data, the Settings network Select, etc.)
   // regardless of which alias was passed in.
-  async setEnv({ dispatch, commit, state }, { env }: EnvPayload) {
+  /**
+   * Picks the nodes of the selected network on first use. Once hosts are stored they may be the
+   * user's own, so only a missing participation host is added and nothing is replaced.
+   */
+  async fillMissingHosts({ commit, dispatch, state }) {
+    if (state.participation || !state.env) return;
+    if (localStorage.getItem("algodHost") === null) {
+      await dispatch("setEnv", { env: state.env, onlyIfUnset: true });
+      return;
+    }
+    const participation = findPreset(state.env)?.participation;
+    if (participation) {
+      commit("setHosts", { participation, participationToken: PUBLIC_NODE_TOKEN });
+    }
+  },
+  async setEnv({ dispatch, commit, state }, { env, onlyIfUnset }: EnvPayload) {
+    // The automatic first choice never counts as newer than a switch the user started.
+    const thisSwitch = onlyIfUnset ? latestEnvSwitch : ++latestEnvSwitch;
     const previousEnv = state.env;
     const preset = findPreset(env);
     const canonicalEnv = preset?.env ?? env;
@@ -511,7 +552,8 @@ const actions: ActionTree<ConfigState, RootState> = {
       const bestAlgod = firstAvailable(algodList);
       if (bestAlgod) {
         algod = String(bestAlgod.host ?? bestAlgod.algodHost ?? algod);
-        if (bestAlgod.token) algodToken = String(bestAlgod.token);
+        // The token belongs to the host: never keep the preset's one for another provider.
+        algodToken = bestAlgod.token ? String(bestAlgod.token) : undefined;
       }
 
       const participationList = (await dispatch(
@@ -526,8 +568,9 @@ const actions: ActionTree<ConfigState, RootState> = {
             bestParticipation.participationHost ??
             participation,
         );
-        if (bestParticipation.token)
-          participationToken = String(bestParticipation.token);
+        participationToken = bestParticipation.token
+          ? String(bestParticipation.token)
+          : undefined;
       }
 
       const indexerList = (await dispatch(
@@ -540,13 +583,18 @@ const actions: ActionTree<ConfigState, RootState> = {
         indexer = String(
           bestIndexer.host ?? bestIndexer.indexerHost ?? indexer,
         );
-        if (bestIndexer.token) indexerToken = String(bestIndexer.token);
+        indexerToken = bestIndexer.token ? String(bestIndexer.token) : undefined;
       }
     }
 
-    await dispatch("setHosts", {
-      env: canonicalEnv,
-      envName,
+    // The lists above are downloaded: a slower, older switch must not undo a newer one, and the
+    // automatic first choice must not replace hosts the user entered meanwhile.
+    if (thisSwitch !== latestEnvSwitch) return;
+    if (onlyIfUnset && localStorage.getItem("algodHost") !== null) return;
+
+    // Hosts and tokens first: with the new network name but the old hosts a request could still
+    // reach the previous node.
+    const hosts = hostsForNetworkSwitch({
       algod,
       participation,
       indexer,
@@ -554,6 +602,8 @@ const actions: ActionTree<ConfigState, RootState> = {
       participationToken,
       indexerToken,
     });
+    if (hosts) commit("replaceHosts", hosts);
+    await dispatch("setHosts", { env: canonicalEnv, envName });
 
     // A signature (or a pending unsigned tx) produced while on one network
     // must never be mistaken for "already signed" once the user has switched

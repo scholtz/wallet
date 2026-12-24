@@ -775,7 +775,8 @@ const prolong = async () => {
   await store.dispatch("wallet/prolong");
 };
 
-const normalizeUrl = (url: string): string => {
+const normalizeUrl = (url?: string): string | undefined => {
+  if (!url) return undefined;
   if (url.startsWith("http")) return url;
   if (url.startsWith("//")) return url;
   return `https://${url}`;

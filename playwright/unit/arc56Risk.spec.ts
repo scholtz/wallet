@@ -139,3 +139,22 @@ test("a hand-configured node caps a trusted verdict at warning (AW-2026-055)", a
   expect(capped.level).toBe("warning");
   expect(capped.reasons).toContain("unverified_node");
 });
+
+// AW-2026-126: the registry verdict covers the called contract, not a payment next to it.
+test.describe("a request that also sends funds elsewhere", () => {
+  const trusted = { trust: "verified" as const, owners: [owner({ riskLevel: "low" })] };
+
+  test("is not shown as trusted", () => {
+    expect(evaluateArc56Risk([trusted], { movesFunds: true })).toEqual({
+      level: "warning",
+      reasons: ["moves_funds"],
+    });
+    expect(evaluateArc56Risk([trusted], { movesFunds: false }).level).toBe("trusted");
+  });
+
+  test("does not lower or repeat a worse verdict, nor add an icon to a plain payment", () => {
+    const banned = { trust: "verified" as const, owners: [owner({ banned: true })] };
+    expect(evaluateArc56Risk([banned], { movesFunds: true }).level).toBe("danger");
+    expect(evaluateArc56Risk([], { movesFunds: true }).level).toBe("none");
+  });
+});

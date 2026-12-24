@@ -31,6 +31,11 @@ export interface ReviewTxnLike {
     onComplete?: number;
     access?: ReadonlyArray<ResourceRefLike>;
     rejectVersion?: number;
+    appArgs?: ReadonlyArray<Uint8Array>;
+    accounts?: ReadonlyArray<AddressLike>;
+    foreignAssets?: ReadonlyArray<bigint | number>;
+    foreignApps?: ReadonlyArray<bigint | number>;
+    boxes?: ReadonlyArray<{ appIndex: bigint | number; name: Uint8Array }>;
   };
 }
 
@@ -97,6 +102,67 @@ export function describeAccessList(txn?: ReviewTxnLike | null): string[] {
     if (!isZero(ref.assetIndex)) return `asset: ${BigInt(ref.assetIndex!)}`;
     return "empty reference";
   });
+}
+
+const toHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+export interface AppArgument {
+  hex: string;
+  /** Set when every byte is printable ASCII. */
+  text?: string;
+  /** The value of an 8 or 32 byte big-endian number (ABI uint64 / uint256). */
+  uint?: string;
+  /** A 32 byte value read as an address (ABI address), e.g. the recipient of a token transfer. */
+  address?: string;
+}
+
+export interface AppContents {
+  args: AppArgument[];
+  accounts: string[];
+  assets: string[];
+  apps: string[];
+  boxes: Array<{ app: string; name: string }>;
+}
+
+/**
+ * The raw contents of an application call (AW-2026-125). The type of an argument is not part of
+ * the transaction, so every reading that fits is given: a 32 byte value is both an address and a
+ * number. Small numbers are never offered as addresses.
+ */
+export function describeAppContents(
+  txn: ReviewTxnLike | null | undefined,
+  encodeAddress: (publicKey: Uint8Array) => string,
+): AppContents {
+  const call = txn?.applicationCall;
+  return {
+    args: (call?.appArgs ?? []).map((arg) => {
+      const hex = toHex(arg);
+      const result: AppArgument = { hex };
+      if (arg.length > 0 && arg.every((b) => b >= 0x20 && b <= 0x7e)) {
+        result.text = String.fromCharCode(...arg);
+      }
+      if (arg.length === 8 || arg.length === 32) result.uint = BigInt(`0x${hex}`).toString();
+      // A uint256 amount has leading zeros; a public key practically never has eight of them.
+      if (arg.length === 32 && arg.slice(0, 8).some((b) => b !== 0)) {
+        result.address = encodeAddress(arg);
+      }
+      return result;
+    }),
+    accounts: (call?.accounts ?? []).map((account) => account.toString()),
+    assets: (call?.foreignAssets ?? []).map((id) => BigInt(id).toString()),
+    apps: (call?.foreignApps ?? []).map((id) => BigInt(id).toString()),
+    boxes: (call?.boxes ?? []).map((box) => ({
+      app: BigInt(box.appIndex).toString(),
+      name: toHex(box.name),
+    })),
+  };
+}
+
+/** The id (base64) of the atomic group the transaction belongs to, if any. */
+export function describeGroup(txn?: { group?: Uint8Array } | null): string | undefined {
+  const group = txn?.group;
+  return group && group.length > 0 ? btoa(String.fromCharCode(...group)) : undefined;
 }
 
 /** The version an application call is rejected below (0 / absent = no restriction). */

@@ -58,6 +58,8 @@ export interface AlgodMockOptions {
   genesisId?: string;
   /** Per-byte fee the node suggests (default 0, like a real network). */
   fee?: number;
+  /** Latest round the node reports in its suggested parameters (default 100). */
+  lastRound?: number;
   /** Respond to submitted transactions with an error. */
   rejectSend?: boolean;
 }
@@ -75,7 +77,7 @@ export async function mockAlgod(page: Page, options: AlgodMockOptions = {}) {
         fee: options.fee ?? 0,
         "genesis-hash": options.genesisHash ?? MAINNET_GENESIS_HASH,
         "genesis-id": options.genesisId ?? "mainnet-v1.0",
-        "last-round": 100,
+        "last-round": options.lastRound ?? 100,
         "min-fee": 1000,
       },
     }),

@@ -7,6 +7,7 @@ import {
   resolveRequiredFee,
   type FeeEstimate,
 } from "../scripts/fees";
+import { checkSuggestedRounds } from "../scripts/nodeRounds";
 import {
   buildAssetOptOutTxn,
   isAssetNotFoundError,
@@ -158,15 +159,103 @@ const base64UrlToBase64 = (input: string): string => {
 // Real networks suggest 0 per byte; 10 x ~250 bytes is still only 0.0025 ALGO.
 const MAX_NODE_PER_BYTE_FEE = 10n;
 const MAX_NODE_MIN_FEE = 10_000n;
+const INDEXER_ROUND_TIMEOUT_MS = 3000;
+const INDEXER_ROUND_CACHE_MS = 60_000;
+const INDEXER_MAX_AGE_MS = 10 * 60_000;
+const indexerRounds = new Map<string, { round: bigint | undefined; at: number }>();
+
+/**
+ * The indexer's latest round, a second opinion on the round the node reports (AW-2026-135).
+ * `undefined` when it cannot be asked (offline, slow, no indexer): the check is then skipped, so
+ * a broken indexer does not stop payments. Kept for a minute, also when it failed.
+ */
+const getIndexerRound = async (
+  rootState: RootState,
+): Promise<bigint | undefined> => {
+  const { env, indexer, indexerToken } = rootState.config;
+  // A custom network's node and indexer are entered by hand and may not belong together.
+  if (!indexer || env === "custom") return undefined;
+  const cached = indexerRounds.get(indexer);
+  if (cached && Date.now() - cached.at < INDEXER_ROUND_CACHE_MS) {
+    return cached.round;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let round: bigint | undefined;
+  try {
+    const client = new algosdk.Indexer(indexerToken, indexer, new URL(indexer).port);
+    const health = await Promise.race([
+      client.makeHealthCheck().do(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), INDEXER_ROUND_TIMEOUT_MS);
+      }),
+    ]);
+    if (health?.round) round = BigInt(health.round);
+  } catch (error) {
+    console.error("Could not read the indexer's round", error);
+  } finally {
+    clearTimeout(timer);
+  }
+  indexerRounds.set(indexer, { round, at: Date.now() });
+  return round;
+};
+
+/**
+ * Whether the indexer's latest round was made in the last minutes. One that stopped syncing still
+ * answers with its old round, and must not make a healthy node look like it runs ahead.
+ */
+const isIndexerCurrent = async (
+  rootState: RootState,
+  round: bigint,
+): Promise<boolean> => {
+  const { indexer, indexerToken } = rootState.config;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const client = new algosdk.Indexer(indexerToken, indexer, new URL(indexer).port);
+    const block = await Promise.race([
+      client.lookupBlock(round).headerOnly(true).do(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), INDEXER_ROUND_TIMEOUT_MS);
+      }),
+    ]);
+    return !!block && Date.now() - block.timestamp * 1000 < INDEXER_MAX_AGE_MS;
+  } catch (error) {
+    console.error("Could not read the indexer's latest block", error);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** The indexer round to check suggested parameters with, or `undefined` when it is no reference. */
+const getReferenceRound = async (
+  rootState: RootState,
+  request: Promise<algosdk.SuggestedParams>,
+): Promise<bigint | undefined> => {
+  const [params, round] = await Promise.all([request, getIndexerRound(rootState)]);
+  if (round === undefined) return undefined;
+  // The extra request is only made when the rounds disagree.
+  if (checkSuggestedRounds(params.firstValid, params.lastValid, round) !== "future") return round;
+  return (await isIndexerCurrent(rootState, round)) ? round : undefined;
+};
+
 const assertParamsMatchNetwork = (
   rootState: RootState,
   params: algosdk.SuggestedParams,
+  indexerRound?: bigint,
 ): void => {
   // A node must not be able to turn a signature into a large fee payment (AW-2026-053):
   // suggested params carry a per-byte fee (normally 0) and a minimum fee (normally 1000).
   if (BigInt(params.fee ?? 0) > MAX_NODE_PER_BYTE_FEE || BigInt(params.minFee ?? 0) > MAX_NODE_MIN_FEE) {
     throw new Error(
       "The configured node suggested an abnormally high fee. Refusing to build the transaction.",
+    );
+  }
+  const rounds = checkSuggestedRounds(params.firstValid, params.lastValid, indexerRound);
+  if (rounds) {
+    throw new Error(
+      rounds === "future"
+        ? `The configured node reports round ${params.firstValid}, far ahead of the indexer (${indexerRound}). The transaction would only become valid later. Refusing to build it.`
+        : "The configured node suggested an invalid range of rounds. Refusing to build the transaction.",
     );
   }
   const env = rootState.config.env;
@@ -217,8 +306,10 @@ const createCheckedAlgodClient = (rootState: RootState): algosdk.Algodv2 => {
     const request = original();
     const run = request.do.bind(request);
     request.do = async (...args: Parameters<typeof run>) => {
-      const params = await run(...args);
-      assertParamsMatchNetwork(rootState, params);
+      const request = run(...args);
+      const indexerRound = await getReferenceRound(rootState, request);
+      const params = await request;
+      assertParamsMatchNetwork(rootState, params, indexerRound);
       return params;
     };
     return request;
@@ -307,9 +398,8 @@ const actions: ActionTree<AlgodState, RootState> = {
   async getCheckedTransactionParams({
     rootState,
   }): Promise<algosdk.SuggestedParams> {
-    const algodClient = createAlgodClient(rootState);
+    const algodClient = createCheckedAlgodClient(rootState);
     const params = await algodClient.getTransactionParams().do();
-    assertParamsMatchNetwork(rootState, params);
     return params;
   },
   async preparePayment(
@@ -317,10 +407,9 @@ const actions: ActionTree<AlgodState, RootState> = {
     payload: PreparePaymentPayload,
   ) {
     try {
-      const algodClient = createAlgodClient(rootState);
+      const algodClient = createCheckedAlgodClient(rootState);
       const fromAcct = resolveSenderAddress(payload.payFrom);
       const params = await algodClient.getTransactionParams().do();
-      assertParamsMatchNetwork(rootState, params);
 
       if (payload.fee !== undefined) {
         params.fee = BigInt(payload.fee);
@@ -504,7 +593,7 @@ const actions: ActionTree<AlgodState, RootState> = {
     },
   ): Promise<OptOutResult> {
     try {
-      const algodClient = createAlgodClient(rootState);
+      const algodClient = createCheckedAlgodClient(rootState);
       const creator: string | undefined = await dispatch("getAssetCreator", {
         assetId,
       });
@@ -518,7 +607,6 @@ const actions: ActionTree<AlgodState, RootState> = {
         );
       }
       const params = await algodClient.getTransactionParams().do();
-      assertParamsMatchNetwork(rootState, params);
       const txn = buildAssetOptOutTxn({
         sender: addr,
         assetId,
@@ -625,9 +713,8 @@ const actions: ActionTree<AlgodState, RootState> = {
     { rootState },
     { asset }: AssetPayload,
   ) {
-    const algodClient = createAlgodClient(rootState);
+    const algodClient = createCheckedAlgodClient(rootState);
     const params = await algodClient.getTransactionParams().do();
-    assertParamsMatchNetwork(rootState, params);
     const txn = buildAssetCreateTransaction(asset, params);
     return txn;
   },
@@ -635,9 +722,8 @@ const actions: ActionTree<AlgodState, RootState> = {
     { dispatch, rootState },
     { asset }: AssetPayload,
   ) {
-    const algodClient = createAlgodClient(rootState);
+    const algodClient = createCheckedAlgodClient(rootState);
     const params = await algodClient.getTransactionParams().do();
-    assertParamsMatchNetwork(rootState, params);
     const txn = buildAssetCreateTransaction(asset, params);
 
     const signedTxn = (await dispatch(
@@ -760,11 +846,13 @@ const actions: ActionTree<AlgodState, RootState> = {
     let nodeRefused = false;
     try {
       const algodClient = createAlgodClient(rootState);
-      const params = await algodClient.getTransactionParams().do();
+      const request = algodClient.getTransactionParams().do();
+      const indexerRound = await getReferenceRound(rootState, request);
+      const params = await request;
       // Same node-parameter checks as every other fetch: a node must not steer the fee or
       // answer for another network (AW-2026-107).
       try {
-        assertParamsMatchNetwork(rootState, params);
+        assertParamsMatchNetwork(rootState, params, indexerRound);
       } catch (guardError) {
         // Not "node unreachable": callers must stop, so this is rethrown below.
         nodeRefused = true;

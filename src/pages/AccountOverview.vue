@@ -902,9 +902,7 @@ onMounted(async () => {
   if (!store.state.config.env || store.state.config.env === "undefined") {
     await setEnvAction({ env: "mainnet-v1.0" });
   }
-  if (!store.state.config.participation && store.state.config.env) {
-    await setEnvAction({ env: store.state.config.env });
-  }
+  await store.dispatch("config/fillMissingHosts");
 });
 </script>
 

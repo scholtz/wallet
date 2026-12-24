@@ -1,6 +1,7 @@
 import { BiatecScanClient } from "@/scripts/generated/biatecScan";
 import { getExplorerApiBaseUrl } from "@/scripts/explorer";
 import store from "@/store";
+import { hasKeyBytes } from "@/scripts/walletPersist";
 import { BIATEC_SCAN_REALM } from "@/scripts/encoding/arc14";
 
 // Native chain asset (ALGO on Algorand, VOI on Voi, ...) is reported by the
@@ -20,7 +21,7 @@ export const NATIVE_ASSET_ID = 0n;
 const getSigningAccountAddr = (account: string | undefined): string | undefined =>
   account
     ? store.state.wallet.privateAccounts.find(
-        (a) => a.addr === account && a.sk && a.sk.length > 0
+        (a) => a.addr === account && hasKeyBytes(a.sk)
       )?.addr
     : undefined;
 

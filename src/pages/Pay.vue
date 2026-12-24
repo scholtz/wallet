@@ -755,9 +755,13 @@ watch(account, () => {
 });
 
 watch(asset, async (assetValue) => {
+  const scan = scannedAsset;
+  scannedAsset = undefined;
   const numericAssetId = BigInt(assetValue);
   if (!Number.isNaN(numericAssetId) && numericAssetId > 0) {
     const fetched = await getAsset({ assetIndex: numericAssetId });
+    // Another asset was chosen while this one was loading.
+    if (asset.value !== assetValue) return;
     state.assetObj = fetched;
   } else {
     state.assetObj = {
@@ -771,6 +775,12 @@ watch(asset, async (assetValue) => {
     };
   }
   state.payamount = 0;
+  if (scan) {
+    // The decimals of the scanned amount are only known now (AW-2026-137). The other fields were
+    // filled in at the scan, and the user may have changed them since.
+    if (scan.baseAmount) state.payamount = Number(scan.baseAmount) / decimalsPower.value;
+    return;
+  }
   await parseToAccount();
 });
 
@@ -1019,6 +1029,9 @@ const payToEdited = (value?: string) => {
   payToFromOutside = false;
 };
 
+/** Set by a scanned payment link that selects another asset, until that asset is loaded. */
+let scannedAsset: { baseAmount?: string } | undefined;
+
 const parseToAccount = async (encodedValue?: string) => {
   const encoded =
     encodedValue ??
@@ -1029,9 +1042,10 @@ const parseToAccount = async (encodedValue?: string) => {
   if (parsed.network && !(await applyLinkNetwork(parsed.network, encoded))) return;
   state.payTo = (parsed.payTo || "").replace(/[^\w\s]/gi, "");
   markPayToOutside();
-  if (parsed.payamountbase !== undefined && /^[0-9]+$/.test(String(parsed.payamountbase))) {
-    state.payamount = Number(parsed.payamountbase) / decimalsPower.value;
-  }
+  const baseAmount = /^[0-9]+$/.test(String(parsed.payamountbase))
+    ? String(parsed.payamountbase)
+    : undefined;
+  if (baseAmount) state.payamount = Number(baseAmount) / decimalsPower.value;
   if (parsed.paynote) {
     state.paynote = parsed.paynote;
   }
@@ -1045,6 +1059,9 @@ const parseToAccount = async (encodedValue?: string) => {
   // otherwise the asset id from the URL gets looked up against the network we're
   // leaving, not the one the link actually points at.
   if (parsed.asset) {
+    if (encodedValue && String(parsed.asset) !== String(state.asset)) {
+      scannedAsset = { baseAmount };
+    }
     state.asset = parsed.asset;
     state.forceAsset = true;
   }

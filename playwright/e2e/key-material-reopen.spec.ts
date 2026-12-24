@@ -1,0 +1,248 @@
+// What happens to keys when the wallet is closed and opened again (AW-2026-128 to -131, -137):
+// they come back from the encrypted record, so everything here runs on a reopened wallet.
+import { createPublicKey, verify } from "node:crypto";
+import { test, expect, type Page } from "@playwright/test";
+import algosdk from "algosdk";
+import {
+  DEFAULT_WALLET_PASSWORD,
+  createBasicAccount,
+  lockAndUnlock,
+  setupFreshWallet,
+  spaNavigate,
+} from "../support/wallet";
+import { mockAccount, mockAlgod } from "../support/chain";
+
+interface StoreHost extends Element {
+  __vue_app__?: {
+    config: {
+      globalProperties: {
+        $store: {
+          state: {
+            wallet: { isOpen: boolean; privateAccounts: { addr: string; sk?: object }[] };
+          };
+          dispatch: (type: string, payload?: object) => Promise<object | boolean | undefined>;
+        };
+      };
+    };
+  };
+}
+
+const walletState = (page: Page) =>
+  page.evaluate(() => {
+    const host = document.querySelector("#app") as StoreHost | null;
+    const wallet = host?.__vue_app__?.config.globalProperties.$store.state.wallet;
+    return {
+      isOpen: !!wallet?.isOpen,
+      addresses: wallet?.privateAccounts.map((a) => a.addr) ?? [],
+      signable: wallet?.privateAccounts.filter((a) => a.sk).map((a) => a.addr) ?? [],
+    };
+  });
+
+async function openExport(page: Page, address: string) {
+  await spaNavigate(page, `/account/export/${address}`);
+  await page.locator("#pwd").fill(DEFAULT_WALLET_PASSWORD);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+}
+
+test.describe("Keys of a reopened wallet", () => {
+  test.describe.configure({ timeout: 240000 });
+
+  test("the exported mnemonic and Shamir shares are the real ones, and disappear on lock", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address, mnemonic } = await createBasicAccount(page, "Basic Account");
+    await lockAndUnlock(page);
+
+    await openExport(page, address);
+    await page.getByRole("button", { name: "Algorand mnemonic", exact: true }).click();
+    await expect(page.locator("code")).toHaveText(mnemonic);
+
+    // Shamir: two of the shares must give back the same account (AW-2026-128).
+    await page.getByRole("button", { name: "Shamir backup", exact: true }).click();
+    await page.locator("#shamirMin").fill("2");
+    await page.locator("#shamirCount").fill("3");
+    await page.getByRole("button", { name: "Generate shamir mnemonics", exact: true }).click();
+    const share = page.locator("code");
+    await expect(share).toBeVisible();
+    const first = (await share.innerText()).trim();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(share).not.toHaveText(first);
+    const second = (await share.innerText()).trim();
+
+    // Closing the wallet removes the secret from the page (AW-2026-137).
+    await lockAndUnlock(page);
+    await spaNavigate(page, `/account/export/${address}`);
+    await expect(page.locator("#pwd")).toBeVisible();
+    await expect(page.locator("#pwd")).toHaveValue("");
+    await expect(page.locator("code")).toHaveCount(0);
+
+    // Recovery is checked on a wallet that no longer has the account.
+    await spaNavigate(page, `/account/${address}`);
+    await page.getByRole("button", { name: "Delete account", exact: true }).click();
+    await page.locator("#delete_account_password").fill(DEFAULT_WALLET_PASSWORD);
+    await page.getByRole("button", { name: "Delete this account", exact: true }).click();
+    await expect(page).toHaveURL(/\/accounts/, { timeout: 60000 });
+    await spaNavigate(page, "/new-account/shamir");
+    await page.locator("#mn0").fill(first);
+    await page.getByRole("button", { name: "Add mnemonic", exact: true }).click();
+    await page.locator("#mn1").fill(second);
+    await page.locator("#name").fill("Recovered Account");
+    await page.getByRole("button", { name: "Recover", exact: true }).click();
+    await expect.poll(async () => (await walletState(page)).signable).toContain(address);
+  });
+
+  test("deleting an account still needs the password after a reopen (AW-2026-129)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    await lockAndUnlock(page);
+
+    await spaNavigate(page, `/account/${address}`);
+    await page.getByRole("button", { name: "Delete account", exact: true }).click();
+    const confirm = page.getByRole("button", { name: "Delete this account", exact: true });
+    await expect(page.locator("#delete_account_password")).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    await page.locator("#delete_account_password").fill("not-the-password");
+    await confirm.click();
+    await expect(page.locator(".p-toast-message")).toContainText("Wrong password", {
+      timeout: 60000,
+    });
+    expect((await walletState(page)).addresses).toContain(address);
+  });
+
+  test("a payment signed after a reopen carries a valid signature", async ({ page }) => {
+    await mockAccount(page);
+    const algod = await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    await lockAndUnlock(page);
+
+    await page.evaluate(async (addr) => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      const tx = await store?.dispatch("algod/preparePayment", {
+        payTo: addr,
+        payFrom: addr,
+        amount: 1,
+      });
+      const signedTxn = await store?.dispatch("signer/signTransaction", { from: addr, tx });
+      await store?.dispatch("algod/sendRawTransaction", { signedTxn });
+    }, address);
+    const signed = algod.submittedTransaction();
+    expect(signed?.sig).toBeTruthy();
+    const key = createPublicKey({
+      format: "jwk",
+      key: {
+        kty: "OKP",
+        crv: "Ed25519",
+        x: Buffer.from(algosdk.decodeAddress(address).publicKey).toString("base64url"),
+      },
+    });
+    const message = signed?.txn.bytesToSign() ?? new Uint8Array();
+    expect(verify(null, message, key, signed?.sig ?? new Uint8Array())).toBe(true);
+  });
+
+  test("a wallet closed while it saves stays closed, and the new account is stored (AW-2026-131)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const watched = algosdk.generateAccount().addr.toString();
+
+    const after = await page.evaluate(async (addr) => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      if (!store) throw new Error("no store");
+      const save = store.dispatch("wallet/addPublicAccount", { name: "Late", addr });
+      const logout = store.dispatch("wallet/logout");
+      await Promise.all([save, logout]);
+      return {
+        isOpen: store.state.wallet.isOpen,
+        accounts: store.state.wallet.privateAccounts.length,
+      };
+    }, watched);
+    expect(after).toEqual({ isOpen: false, accounts: 0 });
+
+    await spaNavigate(page, "/");
+    await page.locator("#wallet-pass").fill(DEFAULT_WALLET_PASSWORD);
+    await page.locator("#new_wallet_button_open").click();
+    await expect(page.locator("#new_wallet_button_open")).toHaveCount(0, { timeout: 90000 });
+    expect((await walletState(page)).addresses).toContain(watched);
+  });
+
+  for (const [label, action, payload] of [
+    ["a password change", "wallet/changePassword", { passw1: DEFAULT_WALLET_PASSWORD, passw2: "Another-Pass-99", passw3: "Another-Pass-99" }],
+    ["an account deletion", "wallet/deleteAccount", { name: "Basic Account", pass: DEFAULT_WALLET_PASSWORD }],
+    ["an account creation", "wallet/addEmailPasswordAccount", { name: "ARC76", email: "a@b.example", password: "x", savePassword: false }],
+  ] as const) {
+    test(`a wallet closed during ${label} stays closed (AW-2026-131)`, async ({ page }) => {
+      await mockAccount(page);
+      await setupFreshWallet(page);
+      const { address } = await createBasicAccount(page, "Basic Account");
+      const after = await page.evaluate(
+        async ([type, data, addr]) => {
+          const host = document.querySelector("#app") as StoreHost | null;
+          const store = host?.__vue_app__?.config.globalProperties.$store;
+          if (!store) throw new Error("no store");
+          const running = store.dispatch(type, { ...data, addr }).catch(() => undefined);
+          await store.dispatch("wallet/logout");
+          await running;
+          return {
+            isOpen: store.state.wallet.isOpen,
+            accounts: store.state.wallet.privateAccounts.length,
+          };
+        },
+        [action, payload, address] as const,
+      );
+      expect(after).toEqual({ isOpen: false, accounts: 0 });
+      // Nothing was changed: the old password opens the wallet and the account is still there.
+      await spaNavigate(page, "/");
+      await page.locator("#wallet-pass").fill(DEFAULT_WALLET_PASSWORD);
+      await page.locator("#new_wallet_button_open").click();
+      await expect(page.locator("#new_wallet_button_open")).toHaveCount(0, { timeout: 90000 });
+      expect((await walletState(page)).signable).toContain(address);
+    });
+  }
+
+  test("a key imported in one tab is not replaced by the watch-only copy of another (AW-2026-130)", async ({
+    page,
+    context,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const account = algosdk.generateAccount();
+    const address = account.addr.toString();
+    await spaNavigate(page, "/new-account/watch");
+    await page.locator("#address").fill(address);
+    await page.locator("#name").fill("Watched");
+    await page.getByRole("button", { name: "Watch account", exact: true }).click();
+    await expect.poll(async () => (await walletState(page)).addresses).toContain(address);
+
+    const other = await context.newPage();
+    await mockAccount(other);
+    await other.goto("/");
+    await other.locator("#wallet-pass").fill(DEFAULT_WALLET_PASSWORD);
+    await other.locator("#new_wallet_button_open").click();
+    await expect(other.locator("#new_wallet_button_open")).toHaveCount(0, { timeout: 90000 });
+    expect((await walletState(other)).signable).not.toContain(address);
+
+    // The first tab imports the key; the second, still watch-only, then saves the wallet.
+    await spaNavigate(page, "/new-account/import-ed25519");
+    await page.locator("#mn").fill(algosdk.secretKeyToMnemonic(account.sk));
+    await page.locator("#name").fill("Imported");
+    await page.getByRole("button", { name: "Import account", exact: true }).click();
+    await expect.poll(async () => (await walletState(page)).signable).toContain(address);
+    await createBasicAccount(other, "Second tab");
+
+    await expect.poll(async () => (await walletState(other)).signable).toContain(address);
+    await lockAndUnlock(other);
+    expect((await walletState(other)).signable).toContain(address);
+    await openExport(other, address);
+    await other.getByRole("button", { name: "Algorand mnemonic", exact: true }).click();
+    await expect(other.locator("code")).toHaveText(algosdk.secretKeyToMnemonic(account.sk));
+  });
+});

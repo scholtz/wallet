@@ -5,6 +5,7 @@ import { Core } from "@walletconnect/core";
 import type { ActionTree, MutationTree } from "vuex";
 import wc from "../shared/wc";
 import WCKeyValueStore from "../shared/WCKeyValueStore";
+import { createWalletConnectSessions } from "../shared/wcLifecycle";
 import type { RootState } from "./index";
 import type { GenesisNetwork } from "./publicData";
 
@@ -30,6 +31,9 @@ type ConnectorRecord = {
 interface StoredWcRequest {
   id: number | string;
 }
+
+/** Every client `init` created for the open wallet; all are closed on logout (AW-2026-132). */
+const sessions = createWalletConnectSessions();
 
 const ensureNumericId = (value: number | string): number => {
   const parsed = typeof value === "string" ? Number(value) : value;
@@ -126,6 +130,14 @@ const mutations: MutationTree<WcClientState> = {
   },
 };
 
+/** Sign client events the universal provider subscribes to. */
+const CLIENT_EVENTS = [
+  "session_ping",
+  "session_event",
+  "session_update",
+  "session_delete",
+] as const;
+
 const actions: ActionTree<WcClientState, RootState> = {
   async init({ commit, dispatch, rootState }) {
     const { walletConnectProjectId, walletConnectMetadata } = rootState.config;
@@ -141,6 +153,7 @@ const actions: ActionTree<WcClientState, RootState> = {
       storage: store,
     });
 
+    const session = sessions.open(core, store);
     const client = await SignClient.init({
       logger: "debug",
       projectId: walletConnectProjectId,
@@ -192,6 +205,14 @@ const actions: ActionTree<WcClientState, RootState> = {
       commit("addAlgoSignTxn", algoSignTxn);
     });
 
+    session.onClose(() => {
+      // The sign client has no "remove everything": its emitter wants the event name.
+      for (const event of CLIENT_EVENTS) client.events.removeAllListeners(event);
+      provider.events.removeAllListeners();
+    });
+    if (session.closed) {
+      throw new Error("The wallet was closed while WalletConnect was starting");
+    }
     commit("setWeb3wallet", provider);
     return provider;
   },
@@ -264,18 +285,9 @@ const actions: ActionTree<WcClientState, RootState> = {
     }
   },
   /** See wc.ts's `reset` action — same reasoning applies to this module's UniversalProvider instance. */
-  async reset({ commit, state }) {
-    const { web3wallet } = state;
+  async reset({ commit }) {
     commit("reset");
-    if (web3wallet) {
-      try {
-        web3wallet.client.core.relayer.transportClose().catch((err: unknown) => {
-          console.error("Failed to close WalletConnect relay transport", err);
-        });
-      } catch (err) {
-        console.error("Failed to close WalletConnect relay transport", err);
-      }
-    }
+    sessions.closeAll();
   },
 };
 

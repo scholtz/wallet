@@ -104,3 +104,43 @@ export async function dispatchStore(page: Page, type: string, payload?: object) 
     [type, payload] as [string, object | undefined],
   );
 }
+
+/** Commits a Vuex mutation, e.g. to put a dApp request in the queue without a relay. */
+export async function commitStore(page: Page, type: string, payload?: object) {
+  await page.evaluate(
+    ([t, p]) => {
+      const host = document.querySelector("#app") as
+        | (Element & {
+            __vue_app__?: {
+              config: {
+                globalProperties: { $store: { commit: (type: string, payload?: object) => void } };
+              };
+            };
+          })
+        | null;
+      host?.__vue_app__?.config.globalProperties.$store.commit(t as string, p as object);
+    },
+    [type, payload] as [string, object | undefined],
+  );
+}
+
+/** Closes the wallet from the navbar and opens it again: accounts are then read from storage. */
+export async function lockAndUnlock(page: Page, password = DEFAULT_WALLET_PASSWORD) {
+  await page.getByText("Wallet", { exact: true }).click({ force: true });
+  await page.getByText("Logout", { exact: true }).click({ force: true });
+  await expect(page.locator("#new_wallet_button_open")).toBeVisible();
+  await page.locator("#wallet-pass").fill(password);
+  await page.locator("#new_wallet_button_open").click();
+  await expect(page.locator("#new_wallet_button_open")).toHaveCount(0, { timeout: 90000 });
+}
+
+/** Navbar: creates a basic (ed25519) account and returns its address and mnemonic. */
+export async function createBasicAccount(page: Page, name: string) {
+  await chooseNewAccountMenuItem(page, "Create basic account");
+  await expect(page).toHaveURL(/\/new-account\/ed25519/);
+  const mnemonic = (await page.locator(".p-password input").first().inputValue()).trim();
+  await page.locator("#name").fill(name);
+  await page.locator("#skip_challange").click();
+  await expect(page.locator("h1")).toContainText(name, { timeout: 30000 });
+  return { address: await activeAccount(page), mnemonic };
+}
