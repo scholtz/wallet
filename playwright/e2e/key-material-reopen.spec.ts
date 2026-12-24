@@ -312,6 +312,19 @@ test.describe("Keys of a reopened wallet", () => {
     await expect.poll(() => sockets, { timeout: 20000 }).toBeGreaterThan(before);
   });
 
+  test("the pairing code of a WalletConnect account does not stay after a lock (AW-2026-132)", async ({
+    page,
+  }) => {
+    await page.routeWebSocket(/relay\.walletconnect/, () => undefined);
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    await dispatchStore(page, "config/setNoRedirect");
+    await spaNavigate(page, "/new-account/wc");
+    await expect(page.locator("h1")).toBeVisible();
+    await lockAndUnlock(page);
+    await expect(page).not.toHaveURL(/\/new-account\/wc/);
+  });
+
   test("the connected sites of a closed wallet are not loaded late (AW-2026-131)", async ({ page }) => {
     await mockAccount(page);
     await setupFreshWallet(page);

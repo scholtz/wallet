@@ -847,6 +847,7 @@
 
 <script lang="ts" setup>
 import { Buffer } from "buffer";
+import { describeArc200Call } from "@/scripts/arc200Call";
 import { payWcPath } from "@/scripts/wcNavigation";
 import algosdk from "algosdk";
 import {
@@ -1066,6 +1067,14 @@ const memoByTxn = <T,>(describe: (txn: TransactionWrapper["txn"]) => T) => {
 const specialSummary = memoByTxn(summarizeSpecialTransaction);
 // Resource references of an application call (access list, AW-2026-122).
 const accessListOf = (txn: algosdk.Transaction): string[] => describeAccessList(txn);
+const tokenCallOf = memoByTxn(describeArc200Call);
+/** Without the token's decimals: base units, named as such. */
+const tokenCallText = (tx: TransactionWrapper): string => {
+  const token = tokenCallOf(tx);
+  if (!token) return "";
+  const amount = `${token.method} ${token.amount} (${t("connect.asset_metadata_unknown")})`;
+  return token.from ? `${amount} ${token.from}` : amount;
+};
 const specialText = (tx: TransactionWrapper): string => {
   const summary = specialSummary(tx);
   return summary ? t("connect." + summary.key, summary.params) : "";
@@ -1126,6 +1135,7 @@ const txSummaryAmount = (tx: TransactionWrapper): string => {
       summary?.kind === "create" || !appIndex ? "" : `${t("connect.app")} ${appIndex}`,
       call,
       hash,
+      tokenCallText(tx),
     ];
     return parts.filter(Boolean).join(" · ");
   }
@@ -1134,7 +1144,7 @@ const txSummaryAmount = (tx: TransactionWrapper): string => {
 const txSummaryTo = (tx: TransactionWrapper): string => {
   const receiver =
     tx.txn?.payment?.receiver ?? tx.txn?.assetTransfer?.receiver;
-  const encoded = receiver ? encodeAddress(receiver) : "";
+  const encoded = receiver ? encodeAddress(receiver) : (tokenCallOf(tx)?.to ?? "");
   return encoded === "-" ? "" : encoded;
 };
 
@@ -1826,7 +1836,8 @@ watch(
 .detail-scroll .detail-table {
   width: 100%;
 }
-.direct-tx-special {
+.direct-tx-special,
+.direct-tx-amount {
   overflow-wrap: anywhere;
 }
 </style>

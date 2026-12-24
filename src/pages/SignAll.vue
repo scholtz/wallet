@@ -9,6 +9,7 @@ import Arc56RiskIcon from "../components/Arc56RiskIcon.vue";
 import TransactionGroupSimulation from "../components/TransactionGroupSimulation.vue";
 import TxReviewDetails from "../components/TxReviewDetails.vue";
 import algosdk from "algosdk";
+import { describeArc200Call } from "@/scripts/arc200Call";
 import formatCurrency from "../scripts/numbers/formatCurrency";
 import { isAssetOptIn } from "../scripts/transactionTypes";
 import { findGenesisMismatch } from "../scripts/dappRequestChecks";
@@ -194,9 +195,11 @@ const getCloseTo = (txn: algosdk.Transaction): string => {
   return closeAddr ? closeAddr.toString() : "";
 };
 
-/** The recipient of a payment or asset transfer, "" for every other transaction. */
+/** The recipient of a payment, asset or ARC-200 transfer, "" for every other transaction. */
 const receiverOf = (txn: algosdk.Transaction): string =>
-  (txn.payment?.receiver ?? txn.assetTransfer?.receiver)?.toString() ?? "";
+  (txn.payment?.receiver ?? txn.assetTransfer?.receiver)?.toString() ??
+  describeArc200Call(txn)?.to ??
+  "";
 
 // A transaction for another network than the selected one must never be signed here
 // (AW-2026-063 / AW-2026-077). Reactive, so switching network re-evaluates it.
@@ -617,6 +620,9 @@ const arc56SummaryTransactions = computed(() =>
               <span v-else-if="slotProps.data.txn?.type == 'pay'">{{
                 store.state.config.tokenSymbol
               }}</span>
+              <span v-else-if="describeArc200Call(slotProps.data.txn)">
+                {{ t("connect.app") }} {{ slotProps.data.txn.applicationCall?.appIndex }}
+              </span>
               <span v-else>-</span>
             </template>
           </Column>
@@ -644,6 +650,15 @@ const arc56SummaryTransactions = computed(() =>
                       ),
                     )
                   }}
+                </div>
+                <div
+                  v-else-if="describeArc200Call(slotProps.data.txn)"
+                  class="text-end"
+                  data-testid="signall-token-amount"
+                >
+                  {{ describeArc200Call(slotProps.data.txn)?.method }}
+                  {{ describeArc200Call(slotProps.data.txn)?.amount }}
+                  ({{ t("connect.asset_metadata_unknown") }})
                 </div>
               </div>
             </template>

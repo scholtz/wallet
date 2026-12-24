@@ -8,6 +8,7 @@ import {
   activeAccount,
   commitStore,
   createBasicAccount,
+  dispatchStore,
   setupFreshWallet,
   spaNavigate,
 } from "../support/wallet";
@@ -468,5 +469,44 @@ test.describe("Review before signing", () => {
       return { open, closed: store.state.wc.connectors.length, enabled: !!store.state.wc.wc1Enabled };
     }, address);
     expect(result).toEqual({ open: 1, closed: 0, enabled: false });
+  });
+
+  test("an ARC-200 transfer names its receiver and amount in the row (AW-2026-126)", async ({ page }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const receiver = algosdk.generateAccount().addr.toString();
+    await dispatchStore(page, "liquid/init");
+    const txn = algosdk.encodeUnsignedTransaction(arc200Transfer(address, receiver, 5_000_000n));
+    const payload = await encodeLiquidMessage(
+      buildRequest(LiquidReference.signTransactionsRequest, {
+        providerId: "test",
+        txns: [{ txn: Buffer.from(txn).toString("base64") }],
+      }),
+    );
+    await commitStore(page, "liquid/upsertSession", {
+      requestId: "r1",
+      origin: "https://liquid.example",
+      address,
+      status: "connected",
+    });
+    await dispatchStore(page, "liquid/handleMessage", { requestId: "r1", payload });
+    await spaNavigate(page, `/account/connect/${address}`);
+    await page.getByRole("tab", { name: /Liquid/i }).click();
+
+    const line = page.getByTestId("direct-tx-line");
+    await expect(line).toContainText("arc200_transfer 5000000");
+    await expect(line).toContainText(shortAddress(receiver));
+
+    // The Sign all page reads the same transaction.
+    await page.evaluate(async () => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      const request = store?.state.liquid.requests[0] as { transactions: { txn: object }[] };
+      await store?.dispatch("signer/toSignArray", { txs: [request.transactions[0].txn] });
+    });
+    await spaNavigate(page, "/signAll");
+    await expect(page.getByTestId("signall-receiver")).toContainText(shortAddress(receiver));
+    await expect(page.getByTestId("signall-token-amount")).toContainText("5000000");
   });
 });
