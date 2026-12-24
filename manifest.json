@@ -1,7 +1,7 @@
 {
   "name": "Biatec Wallet",
   "short_name": "BiatecWallet",
-  "theme_color": "#4DBA87",
+  "theme_color": "#0a6b43",
   "protocol_handlers": [
     {
       "protocol": "web+algorand",
