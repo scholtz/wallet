@@ -366,6 +366,7 @@ test.describe("Keys of a reopened wallet", () => {
     await mockAccount(page, chain);
     await mockAlgod(page);
     await setupFreshWallet(page);
+    const { address: other } = await createBasicAccount(page, "Other Account");
     const { address } = await createBasicAccount(page, "Basic Account");
     await lockAndUnlock(page);
     await spaNavigate(page, `/account/assets/${address}`);
@@ -384,6 +385,14 @@ test.describe("Keys of a reopened wallet", () => {
     await spaNavigate(page, `/account/assets/${address}`);
     await expect.poll(() => logins.length).toBeGreaterThan(before);
     expect(logins.at(-1)).toBeUndefined();
+
+    // Rekeyed to another account of this wallet: its key could sign, but would link the two.
+    chain.authAddr = other;
+    await spaNavigate(page, "/accounts");
+    const beforeOther = logins.length;
+    await spaNavigate(page, `/account/assets/${address}`);
+    await expect.poll(() => logins.length).toBeGreaterThan(beforeOther);
+    expect(logins.slice(before)).toEqual(logins.slice(before).map(() => undefined));
     // Naming the missing signer once is intended; an attempt to sign with it is not.
     expect(errorToasts.filter((text) => !text.includes("is currently signed by"))).toEqual([]);
   });

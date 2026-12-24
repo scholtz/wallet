@@ -1,6 +1,7 @@
 import { BiatecScanClient } from "@/scripts/generated/biatecScan";
 import { getExplorerApiBaseUrl } from "@/scripts/explorer";
 import store from "@/store";
+import { hasKeyBytes } from "@/scripts/walletPersist";
 import { BIATEC_SCAN_REALM } from "@/scripts/encoding/arc14";
 
 // Native chain asset (ALGO on Algorand, VOI on Voi, ...) is reported by the
@@ -18,18 +19,14 @@ export const NATIVE_ASSET_ID = 0n;
 // which addresses belong together (AW-2026-098). Wallet-wide views pass no account and stay
 // anonymous.
 //
-// Asks for the signer after a rekey, not only for a key of the account: the key of an account
-// rekeyed to a multisig or a Ledger is still in the wallet, but signing would then raise an error
-// or a device prompt each time the assets are shown.
-const getSigningAccountAddr = async (
-  account: string | undefined
-): Promise<string | undefined> => {
-  if (!account) return undefined;
-  const signerType = (await store.dispatch("signer/getSignerType", {
-    from: account,
-    silent: true,
-  })) as string;
-  return signerType === "sk" ? account : undefined;
+// The same holds for a rekeyed account: another key signs for it, so a login would link the two
+// addresses (or, when that key is missing or on a device, raise an error or a prompt each time
+// the assets are shown).
+const getSigningAccountAddr = (account: string | undefined): string | undefined => {
+  const viewed = store.state.wallet.privateAccounts.find((a) => a.addr === account);
+  if (!viewed || !hasKeyBytes(viewed.sk)) return undefined;
+  const rekeyedTo = viewed.data?.[store.state.config.env]?.rekeyedTo;
+  return rekeyedTo && rekeyedTo !== viewed.addr ? undefined : viewed.addr;
 };
 
 // arc14/signAuthTx always signs against the wallet's *currently selected*
@@ -42,7 +39,7 @@ const getArc14AuthHeader = async (
 ): Promise<string | undefined> => {
   if (env !== store.state.config.env) return undefined;
   try {
-    const account = await getSigningAccountAddr(viewedAccount);
+    const account = getSigningAccountAddr(viewedAccount);
     if (!account) return undefined;
     // Vuex's dispatch() is untyped (returns Promise<any>) - arc14/signAuthTx
     // itself resolves to `string | undefined` (see src/store/arc14.ts).
