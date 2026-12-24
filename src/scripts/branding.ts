@@ -3,8 +3,9 @@ const BIATEC_DOMAIN = "biatec.io";
 export const AWALLET_LOGO = "/img/logo.svg";
 // Official v2 color badge, see https://www.biatec.io/branding
 export const BIATEC_WALLET_LOGO = "/img/wallet-v2-color.svg";
-// The retired v1 path. The file is gone, but a deployment's runtime
-// config.json may still name it as its LOGO, so it selects the v2 badge.
+// The retired v1 path. The file is gone, but it selects the v2 badge: runtime
+// configs (k8s/stable-biatec/config.json) keep naming it as their LOGO, because
+// older bundles (cached by a service worker, or a rollback) know only this value.
 const BIATEC_WALLET_LOGO_V1 = "/img/biatec-wallet.svg";
 
 // Same static build is deployed to K8S, GitHub Pages and Vercel — the
