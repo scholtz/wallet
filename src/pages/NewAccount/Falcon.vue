@@ -12,6 +12,7 @@ import { scheduleClipboardClear } from "@/scripts/clipboard";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { RootState } from "@/store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import {
   generateFalconMnemonic,
   isValidFalconMnemonic,
@@ -130,6 +131,7 @@ async function createAccount() {
   }
 }
 
+useLeaveOnLock();
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
   state.mnemonic = generateFalconMnemonic();

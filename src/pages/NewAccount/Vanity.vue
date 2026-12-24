@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { RootState } from "@/store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import algosdk from "algosdk";
 import QRCodeVue3 from "qrcode-vue3";
 
@@ -134,6 +135,7 @@ async function confirmCreate() {
     await store.dispatch("toast/openError", error);
   }
 }
+useLeaveOnLock();
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
 });

@@ -72,6 +72,7 @@ import type { Arc60StdSigData } from "../scripts/encoding/arc60";
 import { bytesToBase64 } from "../scripts/encoding/arc60";
 import { toBase64Url } from "../scripts/liquid/protocol";
 import { getWalletBrandName } from "@/scripts/branding";
+import { currentWalletSession } from "@/scripts/walletSession";
 
 /** Stable ARC-0027 provider id announced by this wallet (shared with the Liquid transport). */
 export const DIRECT_WALLET_PROVIDER_ID = "8f7a1c2e-5b3d-4e9f-a6c0-1d2e3f4a5b6c";
@@ -804,6 +805,7 @@ const actions: ActionTree<DirectState, RootState> = {
     { commit, dispatch },
     update: (sessions: StoredDirectSession[]) => StoredDirectSession[],
   ) {
+    const session = currentWalletSession();
     // One critical section (read, update, write) under the cross-tab wallet write lock.
     const next = (await dispatch(
       "wallet/wcUpdateItemFresh",
@@ -814,7 +816,8 @@ const actions: ActionTree<DirectState, RootState> = {
       },
       { root: true },
     )) as StoredDirectSession[];
-    commit("setSessions", next);
+    // Stored in the wallet it was for; a wallet opened meanwhile has its own list (AW-2026-131).
+    if (session === currentWalletSession()) commit("setSessions", next);
   },
 
   /** Hydrate site grants from the encrypted wallet blob (no network, no popups). */

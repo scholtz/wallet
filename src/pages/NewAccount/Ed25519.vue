@@ -8,6 +8,7 @@ import { useStore } from "vuex";
 import algosdk from "algosdk";
 import QRCodeVue3 from "qrcode-vue3";
 import { RootState } from "@/store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import { getErrorMessage } from "@/scripts/errors";
 
 const state = reactive({
@@ -117,6 +118,7 @@ async function confirmCreate() {
     await store.dispatch("toast/openError", error);
   }
 }
+useLeaveOnLock();
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
   await createAccount();

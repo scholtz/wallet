@@ -13,6 +13,7 @@ import { scheduleClipboardClear } from "@/scripts/clipboard";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { RootState } from "@/store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import {
   generateHdMnemonic,
   isValidHdMnemonic,
@@ -129,6 +130,7 @@ async function createAccount() {
   }
 }
 
+useLeaveOnLock();
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
   state.mnemonic = generateHdMnemonic();

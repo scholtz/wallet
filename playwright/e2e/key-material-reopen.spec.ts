@@ -6,6 +6,7 @@ import algosdk from "algosdk";
 import {
   DEFAULT_WALLET_PASSWORD,
   createBasicAccount,
+  dispatchStore,
   lockAndUnlock,
   setupFreshWallet,
   spaNavigate,
@@ -91,6 +92,29 @@ test.describe("Keys of a reopened wallet", () => {
     await page.locator("#name").fill("Recovered Account");
     await page.getByRole("button", { name: "Recover", exact: true }).click();
     await expect.poll(async () => (await walletState(page)).signable).toContain(address);
+  });
+
+  test("a phrase being created or entered is gone after a lock, also without the redirect", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    // Set by payment links: the wallet then stays on the current page after an unlock.
+    await dispatchStore(page, "config/setNoRedirect");
+    for (const path of ["ed25519", "import-ed25519", "email-password"]) {
+      await spaNavigate(page, `/new-account/${path}`);
+      const secret = page.locator(".p-password input").first();
+      await expect(secret).toBeVisible();
+      if (path !== "ed25519") await secret.fill("my secret words");
+      const before = await secret.inputValue();
+      expect(before).not.toBe("");
+      await lockAndUnlock(page);
+      await expect(page).not.toHaveURL(new RegExp(`/new-account/${path}`));
+      const shown = await page
+        .locator("input")
+        .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+      expect(shown).not.toContain(before);
+    }
   });
 
   test("deleting an account still needs the password after a reopen (AW-2026-129)", async ({

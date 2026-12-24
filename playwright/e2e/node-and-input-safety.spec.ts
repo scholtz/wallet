@@ -95,7 +95,7 @@ test.describe("Node and input safety", () => {
     await mockAccount(page);
     page.on("request", (request) => {
       const sent = Object.values(request.headers()).some((value) => value.includes(secret));
-      if (sent && !request.url().startsWith("https://my-node.example")) leaked.push(request.url());
+      if (sent && new URL(request.url()).hostname !== "my-node.example") leaked.push(request.url());
     });
     await page.route("https://my-node.example/**", (route) => route.fulfill({ json: {} }));
     await setupFreshWallet(page);
@@ -194,6 +194,31 @@ test.describe("Node and input safety", () => {
     const after = await config(page);
     expect(after.env).toBe("testnet-v1.0");
     expect(after.algod).toContain("testnet");
+  });
+
+  test("a link is not applied when the user picked another network meanwhile", async ({ page }) => {
+    await mockAccount(page);
+    await page.route(/AlgorandPublicData\/.*testnet-v1\.0/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.fulfill({ json: [] }).catch(() => undefined);
+    });
+    await setupFreshWallet(page);
+    const applied = await page.evaluate(async () => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      if (!store) throw new Error("no store");
+      const link = store.dispatch("config/switchEnvFromLink", {
+        env: "testnet-v1.0",
+        // The user confirms, then chooses Voi while the testnet nodes are looked up.
+        confirm: () => {
+          setTimeout(() => void store.dispatch("config/setEnv", { env: "voimain-v1.0" }), 0);
+          return true;
+        },
+      });
+      return { link: await link, env: store.state.config.env };
+    });
+    await expect.poll(async () => (await config(page)).env).toBe("voimain-v1.0");
+    expect(applied.link).toBe(false);
   });
 
   test("an unreachable indexer does not stop payments (AW-2026-135)", async ({ page }) => {

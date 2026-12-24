@@ -4,7 +4,7 @@ import Button from "primevue/button";
 import MainLayout from "../../layouts/Main.vue";
 import { useRoute } from "vue-router";
 import { useStore } from "vuex";
-import { reactive, watch } from "vue";
+import { reactive } from "vue";
 import { JsonViewer } from "vue3-json-viewer";
 import { Shamir } from "@spliterati/shamir";
 import type { uint8 } from "@spliterati/uint8";
@@ -17,6 +17,7 @@ import { RootState } from "@/store";
 import { useI18n } from "vue-i18n";
 import { computed } from "vue";
 import type { WalletAccount } from "@/store/wallet";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import { toKeyBytes } from "@/scripts/walletPersist";
 
 type AccountWithSecret = WalletAccount;
@@ -40,7 +41,7 @@ const { t } = useI18n();
 const store = useStore<RootState>();
 const route = useRoute();
 
-const initialState = (): ExportState => ({
+const state = reactive<ExportState>({
   json: null,
   mn: "",
   sh: [],
@@ -52,15 +53,7 @@ const initialState = (): ExportState => ({
   pwd: "",
   pwdChecked: false,
 });
-const state = reactive<ExportState>(initialState());
-// This page stays mounted behind the unlock form when the wallet locks: the phrase and the
-// password confirmation must not still be there after the next unlock (AW-2026-137).
-watch(
-  () => store.state.wallet.isOpen,
-  (isOpen) => {
-    if (!isOpen) Object.assign(state, initialState());
-  },
-);
+useLeaveOnLock();
 const currentAccount = computed(() =>
   store.state.wallet.privateAccounts.find(
     (a) => a.addr === route.params.account

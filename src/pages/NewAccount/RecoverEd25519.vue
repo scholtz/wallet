@@ -5,6 +5,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { QrcodeStream } from "qrcode-reader-vue3";
 import { RootState } from "@/store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import { useI18n } from "vue-i18n";
 import { getErrorMessage } from "@/scripts/errors";
 
@@ -49,6 +50,7 @@ async function importAccountClick() {
     await store.dispatch("toast/openError", error);
   }
 }
+useLeaveOnLock();
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
 });

@@ -645,7 +645,9 @@ const actions: ActionTree<ConfigState, RootState> = {
     if (canonicalEnv === state.env) return true;
     if (!confirm(canonicalEnv)) return false;
     await dispatch("setEnv", { env: canonicalEnv });
-    return true;
+    // The user may have picked another network while the nodes were looked up: the link's asset and
+    // amount would then be applied there.
+    return state.env === canonicalEnv;
   },
   async setNoRedirect({ commit }) {
     commit("setNoRedirect");
