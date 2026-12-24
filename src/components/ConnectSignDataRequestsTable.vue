@@ -22,14 +22,7 @@
       </Column>
       <Column>
         <template #body="slotProps">
-          <!-- Direct popup: every item is reviewed and signed individually, never in one click. -->
-          <Button
-            class="m-1"
-            v-if="!compact && !atLeastOneSigned(slotProps.data)"
-            @click="clickSignAll(slotProps.data)"
-          >
-            {{ $t("connect.sign_all") }}
-          </Button>
+          <!-- Every item is reviewed and signed individually, never in one click (AW-2026-126). -->
           <Button
             v-if="!compact || atLeastOneSigned(slotProps.data)"
             class="m-1"
@@ -148,17 +141,26 @@ const props = defineProps<{
 
 const requests = computed(() => props.requests);
 const ns = computed(() => props.namespace ?? "wc");
-// The Biatec Direct popup is narrow and holds exactly one request: show its items straight away.
 const compact = computed(() => ns.value === "direct");
 
 const store = useStore();
 
 const expandedRequests = ref<StoredSignDataRequest[]>([]);
 
+// A new request opens by itself, so the domain and the data are in view next to its Sign buttons;
+// one the user closed stays closed.
+const seenRequests = new Set<StoredSignDataRequest["id"]>();
 watch(
-  requests,
+  () => [...requests.value],
   (list) => {
-    if (compact.value) expandedRequests.value = [...list];
+    const added = list.filter((request) => !seenRequests.has(request.id));
+    added.forEach((request) => seenRequests.add(request.id));
+    const stillThere = expandedRequests.value.filter((open) =>
+      list.some((request) => request.id === open.id),
+    );
+    if (added.length > 0 || stillThere.length !== expandedRequests.value.length) {
+      expandedRequests.value = [...stillThere, ...added];
+    }
   },
   { immediate: true },
 );
@@ -206,24 +208,6 @@ const clickSign = async (
     await store.dispatch("toast/openError", {
       severity: "error",
       summary: "Sign data failed",
-      detail: ex,
-      life: 5000,
-    });
-  }
-};
-
-const clickSignAll = async (data: StoredSignDataRequest) => {
-  try {
-    await prolong();
-    for (const item of data.items) {
-      if (!item.signature) {
-        await clickSign(data, item);
-      }
-    }
-  } catch (ex) {
-    await store.dispatch("toast/openError", {
-      severity: "error",
-      summary: "Sign all failed",
       detail: ex,
       life: 5000,
     });

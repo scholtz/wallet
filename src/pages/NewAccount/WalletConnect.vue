@@ -81,6 +81,7 @@ import MainLayout from "../../layouts/Main.vue";
 import AlgorandAddress from "@/components/AlgorandAddress.vue";
 import QRCodeVue3 from "qrcode-vue3";
 import copy from "copy-to-clipboard";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 
 import { mapActions } from "vuex";
 
@@ -89,6 +90,11 @@ export default {
     MainLayout,
     QRCodeVue3,
     AlgorandAddress,
+  },
+  setup() {
+    // Locking ends the WalletConnect client: the code on screen could never be completed, and an
+    // approved pairing belongs to the wallet that was open.
+    useLeaveOnLock();
   },
   data() {
     return {

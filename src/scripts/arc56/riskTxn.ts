@@ -2,6 +2,7 @@
 // Kept out of the Vue component so the security-relevant rules are unit
 // tested (playwright/unit/arc56RiskTxn.spec.ts).
 import algosdk from "algosdk";
+import { describeArc200Call } from "../arc200Call";
 
 const isZeroAddress = (addr: algosdk.Address | undefined): boolean =>
   !addr || addr.toString() === algosdk.ALGORAND_ZERO_ADDRESS_STRING;
@@ -22,6 +23,29 @@ export const isSensitiveAppCall = (txn: algosdk.Transaction): boolean => {
     call.onComplete === algosdk.OnApplicationComplete.UpdateApplicationOC ||
     call.onComplete === algosdk.OnApplicationComplete.DeleteApplicationOC
   );
+};
+
+// A payment, asset transfer or ARC-200 token transfer / spending permission out of one of the wallet's accounts to anyone but the account itself
+// or an application called in the same request. The registry verdict covers the called contracts
+// only, so such a request is not presented as trusted (AW-2026-126).
+export const movesFundsElsewhere = (
+  txns: algosdk.Transaction[],
+  ownAddresses: ReadonlySet<string>,
+): boolean => {
+  const called = new Set(
+    txns
+      .map((txn) => BigInt(txn.applicationCall?.appIndex ?? 0))
+      .filter((appIndex) => appIndex > 0n)
+      .map((appIndex) => algosdk.getApplicationAddress(appIndex).toString()),
+  );
+  return txns.some((txn) => {
+    const move = txn.payment ?? txn.assetTransfer;
+    const token = describeArc200Call(txn);
+    if (BigInt(move?.amount ?? token?.amount ?? 0) === 0n) return false;
+    const sender = txn.sender.toString();
+    const receiver = move?.receiver.toString() ?? token?.to ?? sender;
+    return ownAddresses.has(sender) && receiver !== sender && !called.has(receiver);
+  });
 };
 
 // Close-outs, rekeys away from the sender, clawbacks, freezes, asset

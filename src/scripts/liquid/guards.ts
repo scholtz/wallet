@@ -14,11 +14,12 @@ export const LIQUID_TRUSTED_SERVICE_HOSTS = [
 
 /**
  * Challenge sizes accepted for raw account-key signing. WebAuthn nonces are 16..64 bytes, but
- * the cap stops at 48: an ARC-60 digest (SHA256(data)||SHA256(authenticatorData)) is exactly
- * 64 bytes, so a longer challenge could be a login signature for another site.
+ * the cap stops at 42: an ARC-60 digest (SHA256(data)||SHA256(authenticatorData)) is exactly
+ * 64 bytes, so a longer challenge could be a login signature for another site, and a multisig
+ * LogicSig delegation ("MsigProgram" + 32 byte address + program) starts at 43 (AW-2026-127).
  */
 export const LIQUID_CHALLENGE_MIN_BYTES = 16;
-export const LIQUID_CHALLENGE_MAX_BYTES = 48;
+export const LIQUID_CHALLENGE_MAX_BYTES = 42;
 
 /** Max characters of one base64url CBOR message from the data channel (~256 KiB decoded). */
 export const LIQUID_MAX_PAYLOAD_CHARS = 350_000;
@@ -38,7 +39,13 @@ const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
  * transaction cannot fit in 64 bytes, and rejecting those two bytes would only add
  * false positives for random nonces.
  */
-const FORBIDDEN_SIGNING_PREFIXES = ["Program", "ProgData", "appID", "MultisigAddr"];
+const FORBIDDEN_SIGNING_PREFIXES = [
+  "Program",
+  "MsigProgram",
+  "ProgData",
+  "appID",
+  "MultisigAddr",
+];
 
 /** A local development *name* (never an IP literal: the service host must be a named host). */
 function isLocalName(hostname: string): boolean {
@@ -164,6 +171,30 @@ export function sanitizePeerMetadata<T extends PeerMetadataLike>(peer: T): T {
       )
       .slice(0, MAX_METADATA_ICONS),
   };
+}
+
+/**
+ * WalletConnect peers: the same caps, but the address is kept as the text the app declared, also
+ * without a scheme or with http. It is the only hint that a familiar name belongs to somebody
+ * else. Make links of it with `peerLink` only.
+ */
+export function sanitizeWalletConnectPeer<T extends PeerMetadataLike>(peer: T): T {
+  const url: unknown = peer.url; // unknown: untrusted data from a remote peer, checked right here
+  return {
+    ...sanitizePeerMetadata(peer),
+    url: typeof url === "string" ? url.slice(0, MAX_METADATA_FIELD) : "",
+  };
+}
+
+/** The https link for an address declared by a peer; undefined when it must stay plain text. */
+export function peerLink(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const candidate = /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(url) ? url : `https://${url.replace(/^\/\//, "")}`;
+  try {
+    return new URL(candidate).protocol === "https:" ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -299,14 +330,12 @@ export function admitTransactions(input: {
   own: string[];
 }): Admission {
   const own = new Set(input.own);
-  // A pre-signed entry is never signed by this wallet. `signers: []` is NOT enforced by the
-  // signing path, so it only exempts transactions of accounts the wallet cannot sign for anyway;
-  // one of the wallet's own accounts is always checked (AW-2026-115).
+  // Neither a pre-signed envelope nor `signers: []` is enforced by the signing path: both are only
+  // what the dApp says, so they exempt transactions of accounts the wallet cannot sign for anyway.
+  // One of the wallet's own accounts is always checked (AW-2026-115, AW-2026-137).
   const notSignedByWallet = (entry: AdmissionTxEntry): boolean =>
-    !!entry.preSigned ||
-    (Array.isArray(entry.signers) &&
-      entry.signers.length === 0 &&
-      !(entry.sender && own.has(entry.sender)));
+    (!!entry.preSigned || (Array.isArray(entry.signers) && entry.signers.length === 0)) &&
+    !(entry.sender && own.has(entry.sender));
   const unsupported = input.transactions.some(
     (entry) => !SIGNABLE_DAPP_TX_TYPES.includes(entry.type) && !notSignedByWallet(entry),
   );

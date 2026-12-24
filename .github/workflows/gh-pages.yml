@@ -3,15 +3,18 @@ on:
   push:
     branches:
       - master
-# Least privilege: the job only pushes the gh-pages branch (AW-2026-091).
+# Dependency code (install, build, tests) runs in a job with a read-only token that is not kept in
+# the checkout; only the second job, which runs none of it, can push (AW-2026-091, AW-2026-136).
 permissions:
-  contents: write
+  contents: read
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout 🛎️
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -31,6 +34,33 @@ jobs:
       - name: pnpm run test:unit 🔧 # Unit tests (E2E runs in the E2E Tests workflow)
         run: |
           pnpm run test:unit
+
+      - name: Hand the built site to the deploy job
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist
+          # Dot files (e.g. .well-known) are part of the site.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # Least privilege: this job only pushes the gh-pages branch.
+    permissions:
+      contents: write
+    steps:
+      # The deploy action pushes from a checkout of the repository.
+      - name: Checkout 🛎️
+        uses: actions/checkout@v4
+
+      - name: Fetch the built site
+        uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist
 
       - name: Deploy 🚀 # Deploy to gh-pages branch
         # Third-party action: pinned to the commit of v4.9.0, not to a movable tag (AW-2026-091).

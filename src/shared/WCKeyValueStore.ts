@@ -10,11 +10,21 @@ export class WCKeyValueStore implements IKeyValueStorage {
   // specific, real return type documented by IKeyValueStorage instead of
   // propagating `any` further.
   private readonly dispatch: Dispatch;
+  /**
+   * The wallet session this store belongs to is over: the actions below act on whichever wallet
+   * is open, so a client left over from the previous one must not reach them (AW-2026-132).
+   */
+  private detached = false;
   public constructor(dispatch: Dispatch) {
     this.dispatch = dispatch;
   }
 
+  public detach(): void {
+    this.detached = true;
+  }
+
   public async getKeys(): Promise<string[]> {
+    if (this.detached) return [];
     const ret: string[] = await this.dispatch("wallet/wcGetKeys", null, {
       root: true,
     });
@@ -22,6 +32,7 @@ export class WCKeyValueStore implements IKeyValueStorage {
   }
 
   public async getEntries<T = unknown>(): Promise<[string, T][]> {
+    if (this.detached) return [];
     const ret: [string, T][] = await this.dispatch(
       "wallet/wcGetEntries",
       null,
@@ -33,6 +44,7 @@ export class WCKeyValueStore implements IKeyValueStorage {
   }
 
   public async getItem<T = unknown>(key: string): Promise<T | undefined> {
+    if (this.detached) return undefined;
     const ret: T | undefined = await this.dispatch(
       "wallet/wcGetItem",
       { key },
@@ -44,6 +56,7 @@ export class WCKeyValueStore implements IKeyValueStorage {
   }
 
   public async setItem<T = unknown>(key: string, value: T): Promise<void> {
+    if (this.detached) return;
     return await this.dispatch(
       "wallet/wcSetItem",
       { key, value },
@@ -54,6 +67,7 @@ export class WCKeyValueStore implements IKeyValueStorage {
   }
 
   public async removeItem(key: string): Promise<void> {
+    if (this.detached) return;
     return await this.dispatch(
       "wallet/wcRemoveItem",
       { key },

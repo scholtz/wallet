@@ -9,6 +9,13 @@ import {
   serializePersistedWallet,
   validateNewPassword,
   MIN_PASSWORD_LENGTH,
+  accountHoldsSecret,
+  hasKeyBytes,
+  isWatchOnlyAccount,
+  restoreKeyBytes,
+  toKeyBytes,
+  type SigningMaterialLike,
+  type StoredKeyBytes,
 } from "../../src/scripts/walletPersist";
 
 const acct = (addr: string, extra: Record<string, unknown> = {}) => ({
@@ -27,6 +34,20 @@ test.describe("mergePrivateAccounts after deleting the last account", () => {
   test("an account another tab added meanwhile is still adopted", () => {
     const merged = mergePrivateAccounts([], [{ addr: "A" }, { addr: "B" }], new Set(["A"]));
     expect(merged).toEqual([{ addr: "B" }]);
+  });
+});
+
+test.describe("mergePrivateAccounts while deleting a watch-only account (AW-2026-130)", () => {
+  const imported = acct("A", { sk: new Uint8Array(64).fill(1) });
+
+  test("a key another tab imported meanwhile survives the deletion", () => {
+    expect(mergePrivateAccounts([], [imported], new Set(["A"]), new Set(["A"]))).toEqual([imported]);
+  });
+  test("an account that is still watch-only is deleted", () => {
+    expect(mergePrivateAccounts([], [acct("A")], new Set(["A"]), new Set(["A"]))).toEqual([]);
+  });
+  test("an account deleted with its key (and the password) is deleted", () => {
+    expect(mergePrivateAccounts([], [imported], new Set(["A"]))).toEqual([]);
   });
 });
 
@@ -262,5 +283,83 @@ test.describe("validateWalletBlob (AW-2026-078)", () => {
   test("refuses files above the size cap", () => {
     const big = "U2FsdGVkX1" + "A".repeat(MAX_WALLET_IMPORT_BYTES);
     expect(validateWalletBlob(big)).toEqual({ ok: false, reason: "too_large" });
+  });
+});
+
+// AW-2026-128 / -129: key bytes come back from the encrypted record as plain objects.
+test.describe("key bytes after a JSON round trip", () => {
+  const sk = Uint8Array.from({ length: 64 }, (_, i) => (i * 7) % 256);
+  const reopen = () =>
+    JSON.parse(
+      serializePersistedWallet({
+        privateAccounts: [{ addr: "A", sk, falconPrivateKey: sk.slice(0, 5) }],
+        lastPayTo: "",
+        lastActiveAccount: "A",
+        wc: {},
+      }),
+    ).privateAccounts[0] as { addr: string; sk: StoredKeyBytes; falconPrivateKey: StoredKeyBytes };
+
+  test("restoreKeyBytes gives back the exact key", () => {
+    const account = reopen();
+    expect(account.sk).not.toBeInstanceOf(Uint8Array);
+    restoreKeyBytes(account);
+    expect(account.sk).toBeInstanceOf(Uint8Array);
+    expect(account.sk).toEqual(sk);
+    expect(account.falconPrivateKey).toEqual(sk.slice(0, 5));
+  });
+
+  test("toKeyBytes reads every stored form", () => {
+    expect(toKeyBytes(sk)).toBe(sk);
+    expect(toKeyBytes(Array.from(sk))).toEqual(sk);
+    expect(toKeyBytes(reopen().sk)).toEqual(sk);
+  });
+
+  test("a reopened account still counts as holding a secret", () => {
+    expect(accountHoldsSecret(reopen())).toBe(true);
+    expect(accountHoldsSecret({ addr: "A", falconPrivateKey: reopen().falconPrivateKey })).toBe(true);
+  });
+
+  test("no key, or an empty one, is not a secret", () => {
+    expect(hasKeyBytes(undefined)).toBe(false);
+    expect(hasKeyBytes({})).toBe(false);
+    expect(hasKeyBytes(new Uint8Array())).toBe(false);
+    expect(accountHoldsSecret({ addr: "A" })).toBe(false);
+    const watchOnly: { sk?: StoredKeyBytes } = {};
+    restoreKeyBytes(watchOnly);
+    expect(watchOnly.sk).toBeUndefined();
+  });
+});
+
+// AW-2026-130: another tab imported the key of an account this tab only watches.
+test.describe("mergePrivateAccounts and watch-only copies", () => {
+  const known = new Set(["A", "B"]);
+  const watch = { addr: "A", name: "watch" };
+  const others = { addr: "B", name: "b" };
+
+  test("a watch-only copy never replaces a persisted one that can sign", () => {
+    const upgrades: SigningMaterialLike[] = [
+      { addr: "A", sk: { "0": 1 } },
+      { addr: "A", type: "hd", hdMnemonic: "words" },
+      { addr: "A", type: "ledger" },
+      { addr: "A", params: { threshold: 1 } },
+    ];
+    for (const stored of upgrades) {
+      const merged = mergePrivateAccounts<SigningMaterialLike>(
+        [watch, others],
+        [stored, others],
+        known,
+      );
+      expect(merged).toEqual([stored, others]);
+    }
+  });
+
+  test("a copy that can sign is kept over a persisted watch-only one", () => {
+    const mine: SigningMaterialLike = { addr: "A", sk: new Uint8Array([1]) };
+    expect(mergePrivateAccounts<SigningMaterialLike>([mine], [watch], known)).toEqual([mine]);
+  });
+
+  test("two watch-only copies: this tab's wins", () => {
+    expect(mergePrivateAccounts([watch], [{ addr: "A", name: "old" }], known)).toEqual([watch]);
+    expect(isWatchOnlyAccount(watch)).toBe(true);
   });
 });

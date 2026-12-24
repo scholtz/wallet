@@ -3,6 +3,7 @@ import { useStore } from "vuex";
 import MainLayout from "../../layouts/Main.vue";
 import { reactive } from "vue";
 import { useI18n } from "vue-i18n";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import InputMask from "primevue/inputmask";
 import SelectAccount from "@/components/SelectAccount.vue";
 import Select2FAServer from "@/components/Select2FAServer.vue";
@@ -29,6 +30,8 @@ const { t } = useI18n(); // use as global scope
 
 const store = useStore<RootState>();
 const router = useRouter();
+// The page holds the 2FA secret, its QR code and the signed login of the account.
+useLeaveOnLock();
 
 async function arc14Request() {
   try {

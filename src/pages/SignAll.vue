@@ -4,12 +4,17 @@ import { useStore } from "vuex";
 import { computed, onMounted, reactive, watch } from "vue";
 import MainLayout from "../layouts/Main.vue";
 import AlgorandAddress from "../components/AlgorandAddress.vue";
-import Arc56CallDetails from "../components/Arc56CallDetails.vue";
 import Arc56RequestSummary from "../components/Arc56RequestSummary.vue";
 import Arc56RiskIcon from "../components/Arc56RiskIcon.vue";
 import TransactionGroupSimulation from "../components/TransactionGroupSimulation.vue";
 import TxReviewDetails from "../components/TxReviewDetails.vue";
 import algosdk from "algosdk";
+import { describeArc200Call } from "@/scripts/arc200Call";
+import {
+  describeApplicationCall,
+  isLifecycle,
+  type ApplicationCallReview,
+} from "@/scripts/direct/appCall";
 import formatCurrency from "../scripts/numbers/formatCurrency";
 import { isAssetOptIn } from "../scripts/transactionTypes";
 import { findGenesisMismatch } from "../scripts/dappRequestChecks";
@@ -33,6 +38,8 @@ interface TransactionTableEntry {
   from: string;
   toBeSigned: boolean;
   falcon1024: boolean;
+  /** What an application call does (undefined for other types). */
+  app?: ApplicationCallReview;
 }
 
 interface SignAllState {
@@ -119,16 +126,20 @@ onMounted(async () => {
       from: fromAddress,
       toBeSigned: await toBeSigned(txn),
       falcon1024: false,
+      app: describeApplicationCall(txn),
     });
     index++;
   }
   state.transactions = data;
-  // An asset configuration, freeze or clawback is irreversible and its target is only in the
-  // details: those rows start expanded, so they are not signed without being seen.
+  // An asset configuration, freeze, clawback or a call that changes, removes or leaves a contract
+  // is irreversible and its target is only in the details: those rows start expanded, so they are
+  // not signed without being seen.
   state.expandedTransactions = data.filter(
     (entry) =>
       entry.txn.type === "acfg" ||
       entry.txn.type === "afrz" ||
+      entry.app?.kind === "create" ||
+      (entry.app && entry.app.risk !== "none") ||
       (entry.txn.type === "axfer" && !!entry.txn.assetTransfer?.assetSender),
   );
   await refreshFalconSigners();
@@ -195,16 +206,15 @@ const getCloseTo = (txn: algosdk.Transaction): string => {
   return closeAddr ? closeAddr.toString() : "";
 };
 
-const formatAppAccount = (acc: algosdk.Address | string) => {
-  try {
-    if (typeof acc === "string") {
-      return acc;
-    }
-    return algosdk.encodeAddress(acc.publicKey);
-  } catch {
-    return String(acc);
-  }
-};
+/** Create, update and delete by name, every other call by its on-complete action. */
+const appActionLabel = (app: ApplicationCallReview): string =>
+  isLifecycle(app) ? t(`connect.direct.app_kind_${app.kind}`) : app.onComplete;
+
+/** The recipient of a payment, asset or ARC-200 transfer, "" for every other transaction. */
+const receiverOf = (txn: algosdk.Transaction): string =>
+  (txn.payment?.receiver ?? txn.assetTransfer?.receiver)?.toString() ??
+  describeArc200Call(txn)?.to ??
+  "";
 
 // A transaction for another network than the selected one must never be signed here
 // (AW-2026-063 / AW-2026-077). Reactive, so switching network re-evaluates it.
@@ -306,13 +316,6 @@ const formatData = (
   }
 };
 
-const formatGroup = (group?: Uint8Array | number[] | Buffer) => {
-  try {
-    return group?.toString("base64") ?? "";
-  } catch {
-    return String(group ?? "");
-  }
-};
 const clickSignAll = async () => {
   for (const txTable of state.transactions) {
     if (txTable) {
@@ -615,6 +618,12 @@ const arc56SummaryTransactions = computed(() =>
                   ? t("pay.asset_optin")
                   : slotProps.data.type
               }}
+              <Badge
+                v-if="slotProps.data.app"
+                :severity="slotProps.data.app.risk === 'none' ? 'secondary' : 'danger'"
+                :value="appActionLabel(slotProps.data.app)"
+                data-testid="signall-app-action"
+              />
             </template>
           </Column>
           <Column field="from" :header="t('connect.from')" :sortable="true">
@@ -632,6 +641,9 @@ const arc56SummaryTransactions = computed(() =>
               <span v-else-if="slotProps.data.txn?.type == 'pay'">{{
                 store.state.config.tokenSymbol
               }}</span>
+              <span v-else-if="slotProps.data.app?.appIndex" data-testid="signall-app-id">
+                {{ t("connect.app") }} {{ slotProps.data.app.appIndex }}
+              </span>
               <span v-else>-</span>
             </template>
           </Column>
@@ -660,7 +672,37 @@ const arc56SummaryTransactions = computed(() =>
                     )
                   }}
                 </div>
+                <div
+                  v-else-if="describeArc200Call(slotProps.data.txn)"
+                  class="text-end"
+                  data-testid="signall-token-amount"
+                >
+                  {{ describeArc200Call(slotProps.data.txn)?.method }}
+                  {{ describeArc200Call(slotProps.data.txn)?.amount }}
+                  ({{ t("connect.asset_metadata_unknown") }})
+                  <!-- `transferFrom` takes the tokens of another holder than the sender. -->
+                  <div
+                    v-if="describeArc200Call(slotProps.data.txn)?.from"
+                    data-testid="signall-token-holder"
+                  >
+                    {{ t("connect.from") }}:
+                    <AlgorandAddress
+                      :address="describeArc200Call(slotProps.data.txn)?.from ?? ''"
+                    />
+                  </div>
+                </div>
               </div>
+            </template>
+          </Column>
+          <!-- Who receives it is part of the row: "Sign all" is used without opening the details
+               (AW-2026-126). -->
+          <Column :header="t('connect.to')">
+            <template #body="slotProps">
+              <AlgorandAddress
+                v-if="receiverOf(slotProps.data.txn)"
+                :address="receiverOf(slotProps.data.txn)"
+                data-testid="signall-receiver"
+              />
             </template>
           </Column>
           <Column field="fee" :header="t('connect.fee')" :sortable="true">
@@ -796,115 +838,6 @@ const arc56SummaryTransactions = computed(() =>
                     </td>
                   </tr>
 
-                  <tr v-if="txProps.data.txn.group">
-                    <td>{{ t("connect.group") }}:</td>
-                    <td>{{ formatGroup(txProps.data.txn.group) }}</td>
-                  </tr>
-
-                  <tr v-if="txProps.data.type == 'appl'">
-                    <td>{{ t("connect.app") }}:</td>
-                    <td>
-                      {{ Number(txProps.data.txn.applicationCall?.appIndex) }}
-                    </td>
-                  </tr>
-
-                  <tr v-if="txProps.data.type == 'appl'">
-                    <td colspan="2">
-                      <Arc56CallDetails
-                        :app-index="
-                          BigInt(txProps.data.txn.applicationCall?.appIndex ?? 0)
-                        "
-                        :txn="txProps.data.txn"
-                        :current-index="txProps.data.index"
-                        :group-transactions="state.transactions"
-                      />
-                    </td>
-                  </tr>
-
-                  <tr
-                    v-if="
-                      txProps.data.type == 'appl' &&
-                      txProps.data.txn.applicationCall?.appArgs
-                    "
-                  >
-                    <td>{{ t("connect.app_args") }}:</td>
-                    <td>
-                      <table>
-                        <tbody>
-                          <tr
-                            v-for="(arg, index) in txProps.data.txn
-                              .applicationCall.appArgs"
-                            :key="arg"
-                          >
-                            <td>{{ Number(index) + 1 }}.</td>
-                            <td>{{ formatData(arg, "Text") }}</td>
-                            <td>{{ formatData(arg, "UInt") }}</td>
-                            <td>{{ formatData(arg, "Hex") }}</td>
-                            <td>{{ formatData(arg, "B64") }}</td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </td>
-                  </tr>
-                  <tr
-                    v-if="
-                      txProps.data.type == 'appl' &&
-                      txProps.data.txn.applicationCall?.accounts
-                    "
-                  >
-                    <td>{{ t("connect.app_accounts") }}:</td>
-                    <td>
-                      <ol>
-                        <li
-                          v-for="acc in txProps.data.txn.applicationCall
-                            .accounts"
-                          :key="acc"
-                        >
-                          {{ formatAppAccount(acc) }}
-                        </li>
-                      </ol>
-                    </td>
-                  </tr>
-
-                  <tr
-                    v-if="
-                      txProps.data.type == 'appl' &&
-                      txProps.data.txn.applicationCall?.foreignAssets
-                    "
-                  >
-                    <td>{{ t("connect.app_assets") }}:</td>
-                    <td>
-                      <ol>
-                        <li
-                          v-for="asset in txProps.data.txn.applicationCall
-                            .foreignAssets"
-                          :key="asset"
-                        >
-                          {{ Number(asset) }}
-                        </li>
-                      </ol>
-                    </td>
-                  </tr>
-                  <tr
-                    v-if="
-                      txProps.data.type == 'appl' &&
-                      txProps.data.txn.applicationCall?.boxes
-                    "
-                  >
-                    <td>{{ t("connect.boxes") }}:</td>
-                    <td>
-                      <ol>
-                        <li
-                          v-for="box in txProps.data.txn.applicationCall.boxes"
-                          :key="box.name"
-                        >
-                          {{ t("connect.app") }}: {{ Number(box.appIndex) }},
-                          {{ t("connect.name") }}:
-                          {{ box.name }}
-                        </li>
-                      </ol>
-                    </td>
-                  </tr>
                   <tr>
                     <td>{{ t("connect.genesis") }}:</td>
                     <td>{{ txProps.data.txn.genesisID }}</td>
@@ -918,7 +851,12 @@ const arc56SummaryTransactions = computed(() =>
                 </tbody>
               </table>
               <!-- What an asset configuration / freeze / clawback does (never just its type), as on /sign. -->
-              <TxReviewDetails :txn="txProps.data.txn" class="mt-3" />
+              <TxReviewDetails
+                :txn="txProps.data.txn"
+                :current-index="txProps.data.index"
+                :group-transactions="state.transactions"
+                class="mt-3"
+              />
             </div>
           </template>
         </DataTable>

@@ -38,6 +38,14 @@ const CHECKED = [
   "components/DirectNetworkCard.vue",
   "components/DirectAppCard.vue",
   "layouts/Main.vue",
+  "components/ConnectSignDataRequestsTable.vue",
+  "components/TxAppCallContents.vue",
+  "components/TxReviewDetails.vue",
+  "components/Arc56RiskIcon.vue",
+  "pages/Connect.vue",
+  "pages/NewAccount/Multisig.vue",
+  "pages/Sign.vue",
+  "pages/SignAll.vue",
 ];
 
 for (const relative of CHECKED) {

@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import ToggleSwitch from "primevue/toggleswitch";
 import { RootState } from "@/store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import { getErrorMessage } from "@/scripts/errors";
 
 const state = reactive({
@@ -49,6 +50,7 @@ async function createAccount() {
     await store.dispatch("toast/openError", error);
   }
 }
+useLeaveOnLock();
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
 });

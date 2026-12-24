@@ -14,9 +14,11 @@ import {
   admitEnvelope,
   admitTransactions,
   countPending,
+  sanitizeWalletConnectPeer,
 } from "../scripts/liquid/guards";
 import { checkTransactionGroup, findGenesisMismatch } from "../scripts/dappRequestChecks";
 import { requestTxIds } from "../scripts/requestSignatures";
+import { currentWalletSession } from "../scripts/walletSession";
 
 interface WalletConnectRecord {
   id: string;
@@ -99,6 +101,15 @@ const state: WalletConnectState = {
   requestById: {},
 };
 
+/** Peer metadata for display: length-capped, every field present (AW-2026-137). */
+const displayPeer = (meta: WalletConnectPeerMeta | null | undefined) =>
+  sanitizeWalletConnectPeer({
+    url: meta?.url ?? "",
+    name: meta?.name ?? "",
+    description: meta?.description ?? "",
+    icons: meta?.icons ?? [],
+  });
+
 const toRequestKey = (id: string | number): string => String(id);
 
 const requireStore = (): Store<RootState> => {
@@ -126,7 +137,9 @@ const decodeTransactions = (
 };
 // Drops the signatures cached for a pending request that leaves the wallet (AW-2026-116).
 const forgetRequestSignatures = (store: Store<RootState>, requestKey: string): void => {
-  const request = store.state.wc.requests.find((r) => String(r.id) === String(requestKey));
+  const request = store.state.wc.requests.find(
+    (r) => String(r.ver) === "1" && String(r.id) === String(requestKey)
+  );
   store.commit("signer/forgetSigned", requestTxIds([request]), { root: true });
 };
 const removeConnector = async (id: string): Promise<void> => {
@@ -162,17 +175,10 @@ const handleSessionRequest = (
   payload: SessionRequestPayload
 ): void => {
   const store = requireStore();
-  const meta = payload.params[0]?.peerMeta ?? {};
-
   store.commit("wc/updateConnector", {
     id: connector.clientId,
     update: {
-      peer: {
-        url: meta.url,
-        name: meta.name,
-        description: meta.description,
-        icons: meta.icons,
-      },
+      peer: displayPeer(payload.params[0]?.peerMeta),
     },
   });
 
@@ -182,16 +188,15 @@ const handleSessionRequest = (
   });
 
   const data = JSON.stringify(connector.session);
+  const walletSession = currentWalletSession();
+  const { name } = store.state.wallet;
   store
     .dispatch("wallet/encrypt", { data })
-    .then((cipher) =>
-      wcTable.add({
-        id: connector.clientId,
-        name: store.state.wallet.name,
-        addr: address,
-        data: cipher,
-      })
-    )
+    .then(async (cipher) => {
+      // Never stored under the name of a wallet opened meanwhile.
+      if (walletSession !== currentWalletSession()) return;
+      await wcTable.add({ id: connector.clientId, name, addr: address, data: cipher });
+    })
     .catch((error) => console.error("WC session persistence failed", error));
 };
 
@@ -372,16 +377,10 @@ const restoreConnector = (
   addConnector(connector as WalletConnectConnector, address);
 
   const store = requireStore();
-  const meta = session.peerMeta ?? { description: "", url: "", icons: [], name: "" };
   store.commit("wc/updateConnector", {
     id: session.clientId,
     update: {
-      peer: {
-        url: meta.url,
-        name: meta.name,
-        description: meta.description,
-        icons: meta.icons,
-      },
+      peer: displayPeer(session.peerMeta),
     },
   });
 };
@@ -397,26 +396,62 @@ const clear = (): void => {
     connector.off("disconnect");
   }
 
+  // Their requests go with them, so do the signatures cached for those (AW-2026-133).
+  for (const requestKey of Object.keys(state.requestById)) {
+    forgetRequestSignatures(store, requestKey);
+  }
   state.connectorById = {};
   state.requestById = {};
 
   store.commit("wc/clear");
 };
 
+/**
+ * Brings back the saved connections of the open wallet; each record takes a key derivation.
+ * Returns how many could not be read.
+ */
+const restoreSaved = async (walletSession: number): Promise<number> => {
+  clear();
+  const store = requireStore();
+  const name = store.state.wallet.name;
+  let unreadable = 0;
+  for (const { addr, data } of await wcTable.where({ name }).toArray()) {
+    try {
+      const plain = await store.dispatch("wallet/decrypt", { data });
+      // A connector created after the wallet was closed would stay connected for the next one.
+      if (walletSession !== currentWalletSession()) return 0;
+      restoreConnector(addr, JSON.parse(plain) as WalletConnectV1Session);
+    } catch (error) {
+      // One unreadable record must not keep the other connections from coming back.
+      console.error("Failed to restore a WalletConnect v1 session", error);
+      unreadable++;
+    }
+  }
+  return unreadable;
+};
+
+/**
+ * The running restore. A second one next to it would create every connection twice, and only the
+ * later copy could be closed again.
+ */
+let restoring: { walletSession: number; done: Promise<number> } | undefined;
+
 export default (() => ({
   initialize: (store: Store<RootState>) => {
     state.store = store;
   },
   clear,
-  restore: async () => {
-    clear();
-    const store = requireStore();
-    const name = store.state.wallet.name;
-    await wcTable.where({ name }).each(async ({ addr, data }) => {
-      const plain = await store.dispatch("wallet/decrypt", { data });
-      const session = JSON.parse(plain) as WalletConnectV1Session;
-      restoreConnector(addr, session);
-    });
+  restore: (): Promise<number> => {
+    const walletSession = currentWalletSession();
+    if (restoring?.walletSession === walletSession) return restoring.done;
+    const run = {
+      walletSession,
+      done: restoreSaved(walletSession).finally(() => {
+        if (restoring === run) restoring = undefined;
+      }),
+    };
+    restoring = run;
+    return run.done;
   },
   createConnector: (uri: string, address: string) => {
     const connector = new WalletConnect({

@@ -31,10 +31,12 @@
         :header="$t('connect.arc60.connected_app')"
       >
         <template #body="slotProps">
-          <span data-testid="request-peer">{{ requestPeerLabel(slotProps.data.topic) }}</span>
+          <span data-testid="request-peer">{{ requestPeerLabel(slotProps.data) }}</span>
         </template>
       </Column>
-      <Column v-if="compact" class="direct-summary-column">
+      <!-- What each transaction does is in the row itself on every transport: the button next to it
+           signs all of them without the details being opened (AW-2026-126). -->
+      <Column class="direct-summary-column">
         <template #body="slotProps">
           <div class="direct-tx-summary" data-testid="direct-tx-summary">
             <div class="direct-tx-count text-color-secondary">
@@ -66,6 +68,26 @@
                 <span v-if="txSummaryAmount(tx)" class="direct-tx-amount">
                   {{ txSummaryAmount(tx) }}
                 </span>
+                <span
+                  v-if="specialSummary(tx)"
+                  class="direct-tx-special"
+                  data-testid="direct-tx-special"
+                >
+                  {{ specialText(tx) }}
+                </span>
+                <!-- New control addresses: who gets power over the asset is the point of it. -->
+                <template v-if="assetConfigOf(tx)?.kind === 'reconfigure'">
+                  <span
+                    v-for="role in assetRoles(tx)"
+                    :key="role.key"
+                    class="direct-tx-flag"
+                    :data-testid="'direct-tx-role-' + role.key"
+                  >
+                    <Badge severity="danger" :value="role.label" />
+                    <AlgorandAddress v-if="role.address" :address="role.address" />
+                    <span v-else>{{ $t("connect.asset_role_removed") }}</span>
+                  </span>
+                </template>
                 <template v-if="txSummaryTo(tx)">
                   <i class="pi pi-arrow-right direct-tx-arrow" aria-hidden="true" />
                   <AlgorandAddress :address="txSummaryTo(tx)" />
@@ -95,7 +117,7 @@
               </li>
             </ul>
             <Message
-              v-if="hasPartialMultisig(slotProps.data)"
+              v-if="compact && hasPartialMultisig(slotProps.data)"
               severity="warn"
               class="m-0 mt-2"
               data-testid="direct-partial-msig"
@@ -103,7 +125,7 @@
               {{ $t("connect.direct.partial_msig_note") }}
             </Message>
             <Message
-              v-if="lowFalconFee(slotProps.data) !== undefined"
+              v-if="compact && lowFalconFee(slotProps.data) !== undefined"
               severity="warn"
               class="m-0 mt-2"
               data-testid="direct-falcon-fee"
@@ -825,6 +847,7 @@
 
 <script lang="ts" setup>
 import { Buffer } from "buffer";
+import { describeArc200Call } from "@/scripts/arc200Call";
 import { payWcPath } from "@/scripts/wcNavigation";
 import algosdk from "algosdk";
 import {
@@ -1001,15 +1024,20 @@ const appSummary = (tx: TransactionWrapper) => {
 };
 
 /** The dApp (session peer) a request came from: WalletConnect topic or Liquid request id. */
-const requestPeer = (topic: string) =>
-  ns.value === "liquid"
-    ? store.state.liquid.sessions.find((s) => s.requestId === topic)?.peer
+const requestPeer = ({ topic, ver }: RequestItem) => {
+  if (ns.value === "liquid") {
+    return store.state.liquid.sessions.find((s) => s.requestId === topic)?.peer;
+  }
+  // A WalletConnect v1 request is identified by its connector (AW-2026-137).
+  return String(ver) === "1"
+    ? store.state.wc.connectors.find((c) => String(c.id) === topic)?.peer
     : store.state.wc.activeSessions.find((s) => s.topic === topic)?.peer;
+};
 /** "Name (url)" of the requesting dApp, built once per cell. */
-const requestPeerLabel = (topic: string): string => {
+const requestPeerLabel = (request: RequestItem): string => {
   if (ns.value !== "wc" && ns.value !== "liquid") return "";
-  const peer = requestPeer(topic);
-  if (!peer) return t(ns.value === "liquid" ? "connect.liquid.connected_app_unknown" : "connect.arc60.connected_app_unknown");
+  const peer = requestPeer(request);
+  if (!peer?.name && !peer?.url) return t(ns.value === "liquid" ? "connect.liquid.connected_app_unknown" : "connect.arc60.connected_app_unknown");
   return peer.name && peer.url ? `${peer.name} (${peer.url})` : peer.name || peer.url || "";
 };
 
@@ -1039,6 +1067,14 @@ const memoByTxn = <T,>(describe: (txn: TransactionWrapper["txn"]) => T) => {
 const specialSummary = memoByTxn(summarizeSpecialTransaction);
 // Resource references of an application call (access list, AW-2026-122).
 const accessListOf = (txn: algosdk.Transaction): string[] => describeAccessList(txn);
+const tokenCallOf = memoByTxn(describeArc200Call);
+/** Without the token's decimals: base units, named as such. */
+const tokenCallText = (tx: TransactionWrapper): string => {
+  const token = tokenCallOf(tx);
+  if (!token) return "";
+  const amount = `${token.method} ${token.amount} (${t("connect.asset_metadata_unknown")})`;
+  return token.from ? `${amount} ${token.from}` : amount;
+};
 const specialText = (tx: TransactionWrapper): string => {
   const summary = specialSummary(tx);
   return summary ? t("connect." + summary.key, summary.params) : "";
@@ -1099,6 +1135,7 @@ const txSummaryAmount = (tx: TransactionWrapper): string => {
       summary?.kind === "create" || !appIndex ? "" : `${t("connect.app")} ${appIndex}`,
       call,
       hash,
+      tokenCallText(tx),
     ];
     return parts.filter(Boolean).join(" · ");
   }
@@ -1107,7 +1144,7 @@ const txSummaryAmount = (tx: TransactionWrapper): string => {
 const txSummaryTo = (tx: TransactionWrapper): string => {
   const receiver =
     tx.txn?.payment?.receiver ?? tx.txn?.assetTransfer?.receiver;
-  const encoded = receiver ? encodeAddress(receiver) : "";
+  const encoded = receiver ? encodeAddress(receiver) : (tokenCallOf(tx)?.to ?? "");
   return encoded === "-" ? "" : encoded;
 };
 
@@ -1278,11 +1315,10 @@ const base642base64url = (input: string) =>
   input.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 /**
- * Biatec Direct: a contract create/update/delete must be looked at before it is signed. If its
+ * A contract create/update/delete must be looked at before it is signed. If its
  * details are closed, the first press only opens them (and returns true); the user then signs.
  */
 const revealLifecycleFirst = (data: RequestItem, only?: TransactionWrapper): boolean => {
-  if (!compact.value) return false;
   const own = (data.transactions ?? []).filter(
     (tx) => (!only || tx === only) && isLifecycle(appSummary(tx)) && !isForeignTransaction(tx),
   );
@@ -1799,5 +1835,9 @@ watch(
 }
 .detail-scroll .detail-table {
   width: 100%;
+}
+.direct-tx-special,
+.direct-tx-amount {
+  overflow-wrap: anywhere;
 }
 </style>

@@ -73,6 +73,7 @@ import {
 import type { Arc60StdSigData } from "../scripts/encoding/arc60";
 import { bytesToBase64 } from "../scripts/encoding/arc60";
 import { getWalletBrandName } from "@/scripts/branding";
+import { assertSameWalletSession, currentWalletSession } from "@/scripts/walletSession";
 
 /** Stable ARC-0027 provider id announced by this wallet. */
 export const LIQUID_WALLET_PROVIDER_ID = "8f7a1c2e-5b3d-4e9f-a6c0-1d2e3f4a5b6c";
@@ -285,6 +286,7 @@ const actions: ActionTree<LiquidState, RootState> = {
     if (!state.enabled) {
       throw new Error("Initialize Liquid Auth before connecting.");
     }
+    const walletSession = currentWalletSession();
     const { origin, requestId } = parseLiquidDeepLink(uri);
     // AW-2026-049: the service receives a passkey and an account-key signature, so a pasted
     // link must not be able to point the wallet at an arbitrary host.
@@ -331,6 +333,7 @@ const actions: ActionTree<LiquidState, RootState> = {
         }
       }
     }
+    assertSameWalletSession(walletSession);
     // The service must have bound the passkey to the wallet being paired (AW-2026-097).
     const assertBoundToAddress = (result: { user?: { wallet?: string } }) => {
       if (result.user?.wallet && result.user.wallet !== address) {
@@ -351,6 +354,8 @@ const actions: ActionTree<LiquidState, RootState> = {
             { root: true },
           ),
       });
+      // The passkey prompt may have been answered after the wallet was closed (AW-2026-131).
+      assertSameWalletSession(walletSession);
       // Checked before the credential id is remembered: a mismatching binding must not be
       // stored and reused on every later connect.
       assertBoundToAddress(auth);
@@ -370,6 +375,7 @@ const actions: ActionTree<LiquidState, RootState> = {
       }
     }
 
+    assertSameWalletSession(walletSession);
     const existing = rootState.liquid.sessions.find(
       (s) => s.requestId === requestId,
     );
@@ -385,6 +391,7 @@ const actions: ActionTree<LiquidState, RootState> = {
     };
     commit("upsertSession", record);
     await persistLiquidSessions(dispatch, rootState.liquid.sessions);
+    assertSameWalletSession(walletSession);
 
     await liquidPeers.open({
       requestId,
@@ -406,6 +413,7 @@ const actions: ActionTree<LiquidState, RootState> = {
     { commit, dispatch, state, rootState },
     { requestId, payload }: { requestId: string; payload: string },
   ) {
+    const walletSession = currentWalletSession();
     const session = state.sessions.find((s) => s.requestId === requestId);
     if (!session) {
       return;
@@ -422,6 +430,8 @@ const actions: ActionTree<LiquidState, RootState> = {
       console.error("Undecodable Liquid Auth message", error);
       return;
     }
+    // The wallet was closed while decoding: its requests do not belong to the next one.
+    if (walletSession !== currentWalletSession()) return;
     if (isLiquidResponse(message)) {
       // The wallet never sends requests, so responses are unexpected — ignore.
       return;
@@ -593,6 +603,7 @@ const actions: ActionTree<LiquidState, RootState> = {
           });
           return;
         }
+        if (walletSession !== currentWalletSession()) return;
         // AW-2026-051: a session linked to one account may only ask it for signatures.
         const admission = admitSignData({
           rawCount: rawItems.length,

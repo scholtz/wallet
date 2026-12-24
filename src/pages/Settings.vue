@@ -52,7 +52,9 @@
           <div class="col-12 md:col-10">
             <InputText
               id="algodHost"
-              v-model="algodHost"
+              :key="`algodHost-${refusedHosts}`"
+              :modelValue="algodHost"
+              @change="hostEntered('algodHost', $event.target.value)"
               :disabled="env != 'custom'"
               class="w-full"
             />
@@ -103,7 +105,9 @@
           <div class="col-12 md:col-10">
             <InputText
               id="participationHost"
-              v-model="participationHost"
+              :key="`participationHost-${refusedHosts}`"
+              :modelValue="participationHost"
+              @change="hostEntered('participationHost', $event.target.value)"
               type="text"
               :disabled="env != 'custom'"
               class="w-full"
@@ -139,7 +143,9 @@
           <div class="col-12 md:col-10">
             <InputText
               id="indexerHost"
-              v-model="indexerHost"
+              :key="`indexerHost-${refusedHosts}`"
+              :modelValue="indexerHost"
+              @change="hostEntered('indexerHost', $event.target.value)"
               type="text"
               :disabled="env != 'custom'"
               class="w-full"
@@ -340,15 +346,22 @@
 import { mapActions } from "vuex";
 import MainLayout from "../layouts/Main.vue";
 import { getWalletBrandName } from "@/scripts/branding";
+import { isNodeHost, tokenForHost } from "@/scripts/nodeHosts";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 
 export default {
   components: {
     MainLayout,
   },
+  setup() {
+    // Passwords, and a backup that would be offered as the one of the wallet opened next.
+    useLeaveOnLock();
+  },
   data() {
     return {
       env: "mainnet-v1.0",
       isInitializing: true,
+      restoringEnv: false,
       showDestroyDialog: false,
       destroyPassword: "",
       destroying: false,
@@ -356,6 +369,7 @@ export default {
       passw2: "",
       passw3: "",
       b64wallet: "",
+      refusedHosts: 0,
       algodHost: "",
       algodToken: "",
       participationHost: "",
@@ -423,8 +437,23 @@ export default {
   watch: {
     async env() {
       if (this.isInitializing) return;
-      if (this.env != "custom") {
-        await this.setEnv({ env: this.env });
+      if (this.restoringEnv) {
+        this.restoringEnv = false;
+        return;
+      }
+      if (this.env == "custom") {
+        await this.cancelEnvSwitch();
+        return;
+      }
+      const chosen = this.env;
+      const result = await this.setEnv({ env: chosen });
+      if (result === "unavailable") {
+        this.openError(this.$t("settings.network_without_nodes"));
+        // Shows the network in use again, without looking up its nodes: they may be the user's own.
+        if (this.env === chosen && chosen !== this.envConfig) {
+          this.restoringEnv = true;
+          this.env = this.envConfig;
+        }
       }
     },
     algodHostConfig() {
@@ -451,22 +480,39 @@ export default {
       if (this.indexerToken != this.indexerTokenConfig)
         this.indexerToken = this.indexerTokenConfig;
     },
-    algodHost() {
-      if (this.algodHost != this.algodHostConfig) this.updateConfig();
+    algodHost(_host, previous) {
+      if (this.algodHost == this.algodHostConfig) return;
+      this.algodToken = tokenForHost(
+        this.algodList,
+        { from: previous, to: this.algodHost },
+        this.algodToken,
+      );
+      this.updateConfig();
     },
     algodToken() {
       if (this.algodToken != this.algodTokenConfig) this.updateConfig();
     },
-    participationHost() {
-      if (this.participationHost != this.participationHostConfig)
-        this.updateConfig();
+    participationHost(_host, previous) {
+      if (this.participationHost == this.participationHostConfig) return;
+      this.participationToken = tokenForHost(
+        this.participationList,
+        { from: previous, to: this.participationHost },
+        this.participationToken,
+      );
+      this.updateConfig();
     },
     participationToken() {
       if (this.participationToken != this.participationTokenConfig)
         this.updateConfig();
     },
-    indexerHost() {
-      if (this.indexerHost != this.indexerHostConfig) this.updateConfig();
+    indexerHost(_host, previous) {
+      if (this.indexerHost == this.indexerHostConfig) return;
+      this.indexerToken = tokenForHost(
+        this.indexerList,
+        { from: previous, to: this.indexerHost },
+        this.indexerToken,
+      );
+      this.updateConfig();
     },
     indexerToken() {
       if (this.indexerToken != this.indexerTokenConfig) this.updateConfig();
@@ -511,6 +557,7 @@ export default {
   methods: {
     ...mapActions({
       setEnv: "config/setEnv",
+      cancelEnvSwitch: "config/cancelEnvSwitch",
       setHosts: "config/setHosts",
       setLanguage: "config/setLanguage",
       setDev: "config/setDev",
@@ -570,6 +617,17 @@ export default {
     },
     languageUpdated() {
       this.setLanguage(this.$i18n.locale);
+    },
+    // Applied when the user has finished typing: each half-typed address would otherwise be stored,
+    // and count as another server, which costs the token of the present one (AW-2026-134).
+    hostEntered(field, host) {
+      if (isNodeHost(host)) {
+        this[field] = host.trim();
+        return;
+      }
+      // Shows the host in use again: a token entered next to a refused one would be sent to it.
+      this.refusedHosts++;
+      this.openError(this.$t("settings.invalid_host"));
     },
     updateConfig() {
       const publicListItem1 = this.publicList.find(

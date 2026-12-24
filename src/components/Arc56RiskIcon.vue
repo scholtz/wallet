@@ -3,7 +3,11 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Popover from "primevue/popover";
 import { useStore } from "@/store";
-import { isRiskyTransaction, isSensitiveAppCall } from "@/scripts/arc56/riskTxn";
+import {
+  isRiskyTransaction,
+  isSensitiveAppCall,
+  movesFundsElsewhere,
+} from "@/scripts/arc56/riskTxn";
 import { useArc56Summaries, type AppCallTxnEntry } from "@/composables/useArc56Summaries";
 import { evaluateArc56Risk, type Arc56RiskInput, type Arc56RiskLevel } from "@/scripts/arc56/risk";
 
@@ -37,6 +41,10 @@ const result = computed(() => {
   }
   return evaluateArc56Risk(inputs, {
     riskyFields: hasRiskyFields.value,
+    movesFunds: movesFundsElsewhere(
+      props.transactions.map((tx) => tx.txn),
+      new Set(store.state.wallet.privateAccounts.map((a) => a.addr)),
+    ),
     unverifiedNode: store.state.config.env === "custom",
   });
 });

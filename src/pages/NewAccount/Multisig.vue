@@ -8,6 +8,8 @@ import MultiSelect from "primevue/multiselect";
 import Slider from "primevue/slider";
 import { RootState } from "@/store";
 import { getErrorMessage } from "@/scripts/errors";
+import algosdk from "algosdk";
+import { parseMultisigAddresses } from "@/scripts/multisigAddresses";
 
 const multisigaccts: string[] = [];
 const state = reactive({
@@ -40,24 +42,24 @@ const router = useRouter();
 const msigEligibleAccounts = computed(() =>
   store.state.wallet.privateAccounts.filter((a) => a.type !== "falcon1024")
 );
-const makeAccounts = () => {
-  const accounts = state.friendaccounts.split("\n");
-  const accts: string[] = [];
-
-  for (const account of accounts) {
-    if (account.length == 58) {
-      accts.push(account);
-    }
-  }
-  return accts;
-};
+const participants = computed(() =>
+  parseMultisigAddresses(state.friendaccounts, algosdk.isValidAddress)
+);
 const createMultisignClick = async () => {
   try {
-    const accts = makeAccounts();
+    const { addresses, invalid } = participants.value;
+    // Every participant decides the address of the account: never leave one out silently.
+    if (invalid.length > 0) {
+      await store.dispatch(
+        "toast/openError",
+        t("newacc.multisig_invalid_lines", { lines: invalid.join(", ") })
+      );
+      return;
+    }
     const mparams = {
       version: 1,
       threshold: state.multisignum,
-      addrs: accts,
+      addrs: addresses,
     };
     await store.dispatch("wallet/addMultiAccount", {
       params: mparams,
@@ -75,7 +77,7 @@ onMounted(async () => {
 });
 
 const countAccounts = () => {
-  return makeAccounts().length;
+  return participants.value.addresses.length;
 };
 
 const onAccountsChanged = () => {
@@ -136,6 +138,28 @@ const onAccountsChanged = () => {
               style="min-height: 150px"
               :rows="10"
             />
+            <Message
+              v-if="participants.invalid.length > 0"
+              severity="error"
+              data-testid="multisig-invalid-lines"
+            >
+              {{
+                t("newacc.multisig_invalid_lines", {
+                  lines: participants.invalid.join(", "),
+                })
+              }}
+            </Message>
+            <Message
+              v-if="participants.duplicates.length > 0"
+              severity="warn"
+              data-testid="multisig-duplicates"
+            >
+              {{
+                t("newacc.multisig_duplicates", {
+                  accounts: participants.duplicates.join(", "),
+                })
+              }}
+            </Message>
           </div>
         </div>
         <div class="field grid">

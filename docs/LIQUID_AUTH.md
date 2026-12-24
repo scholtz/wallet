@@ -71,7 +71,7 @@ A `liquid://` link names the service that receives the wallet's address, a passk
 account-key signature, so the wallet only accepts `liquid.biatec.io`, `stage.liquid.biatec.io`,
 a subdomain of the wallet's own host, `localhost` services for a `localhost` wallet, and hosts
 listed in the build-time variable `VITE_LIQUID_SERVICE_HOSTS` (comma-separated; set it when
-you self-host the service). The challenge returned by the service must be a 16-48 byte nonce
+you self-host the service). The challenge returned by the service must be a 16-42 byte nonce
 and must not start with an Algorand signing prefix: it is signed with the raw account key, and
 nothing else may ever be signed that way (AW-2026-049).
 

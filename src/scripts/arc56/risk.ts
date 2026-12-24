@@ -24,6 +24,9 @@ export interface Arc56RiskOptions {
   // program hash the registry verdict is built on is attacker-controllable
   // (AW-2026-055). A "trusted" verdict is capped at "warning" in that case.
   unverifiedNode?: boolean;
+  // The request also sends funds of the wallet's own account to someone who is not one of the
+  // called applications (AW-2026-126). Also caps "trusted" at "warning".
+  movesFunds?: boolean;
 }
 
 // "none": nothing to show (no app calls, no risky fields). "not-abi": every app call is
@@ -41,7 +44,8 @@ export type Arc56RiskReason =
   | "not_abi"
   | "sensitive_call"
   | "risky_fields"
-  | "unverified_node";
+  | "unverified_node"
+  | "moves_funds";
 
 export interface Arc56RiskResult {
   level: Arc56RiskLevel;
@@ -139,9 +143,10 @@ export const evaluateArc56Risk = (
   const hasNotAbi = results.some((r) => r.level === "not-abi");
   const hasTrusted = results.some((r) => r.level === "trusted");
   if (hasNotAbi && hasTrusted && level === "trusted") level = "warning";
-  if (options.unverifiedNode && level === "trusted") {
+  if (level === "trusted" && (options.unverifiedNode || options.movesFunds)) {
     level = "warning";
-    reasons.push("unverified_node");
+    if (options.unverifiedNode) reasons.push("unverified_node");
+    if (options.movesFunds) reasons.push("moves_funds");
   }
   if (options.riskyFields) {
     if (RANK[level] < RANK.warning) level = "warning";

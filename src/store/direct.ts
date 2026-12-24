@@ -72,6 +72,7 @@ import type { Arc60StdSigData } from "../scripts/encoding/arc60";
 import { bytesToBase64 } from "../scripts/encoding/arc60";
 import { toBase64Url } from "../scripts/liquid/protocol";
 import { getWalletBrandName } from "@/scripts/branding";
+import { currentWalletSession } from "@/scripts/walletSession";
 
 /** Stable ARC-0027 provider id announced by this wallet (shared with the Liquid transport). */
 export const DIRECT_WALLET_PROVIDER_ID = "8f7a1c2e-5b3d-4e9f-a6c0-1d2e3f4a5b6c";
@@ -245,6 +246,7 @@ const actions: ActionTree<DirectState, RootState> = {
    * announces `ready` to the opener; nothing is listened for anywhere else in the app.
    */
   async startPopup({ commit, dispatch }) {
+    const session = currentWalletSession();
     try {
       await dispatch("loadSavedSessions");
     } catch (error) {
@@ -253,6 +255,8 @@ const actions: ActionTree<DirectState, RootState> = {
       commit("setPopup", { status: "expired" });
       return;
     }
+    // Locked while loading: the page starts the popup again after the next unlock.
+    if (session !== currentWalletSession()) return;
     const started = directChannel.start({
       onRequest: (request, dappOrigin) => {
         void dispatch("handleRequest", { request, dappOrigin });
@@ -527,6 +531,7 @@ const actions: ActionTree<DirectState, RootState> = {
           refuse(envelope);
           return;
         }
+        const walletSession = currentWalletSession();
         let items: Awaited<ReturnType<typeof decodeArc60Items>>;
         try {
           items = await decodeArc60Items(rawItems);
@@ -538,6 +543,8 @@ const actions: ActionTree<DirectState, RootState> = {
           });
           return;
         }
+        // The wallet was closed while decoding: its requests do not belong to the next one.
+        if (walletSession !== currentWalletSession()) return;
         const admission = admitSignData({
           rawCount: rawItems.length,
           signers: items.map((item) => item.signer),
@@ -598,6 +605,7 @@ const actions: ActionTree<DirectState, RootState> = {
     { commit, dispatch, state, rootState },
     { addresses }: { addresses: string[] },
   ) {
+    const walletSession = currentWalletSession();
     const pending = state.pendingEnable;
     const dappOrigin = state.popup.dappOrigin;
     if (!pending || !dappOrigin) {
@@ -638,9 +646,11 @@ const actions: ActionTree<DirectState, RootState> = {
     } catch (error) {
       // Persisting the grant failed (e.g. unreadable wallet record): the dApp has not been
       // answered yet, so restore the request and let the user retry or reject.
-      commit("setPendingEnable", pending);
+      if (walletSession === currentWalletSession()) commit("setPendingEnable", pending);
       throw error;
     }
+    // Closing the wallet has already answered the site.
+    if (walletSession !== currentWalletSession()) return;
     directChannel.send(
       buildDirectResponse(pending.id, DirectReference.enableResponse, {
         providerId: DIRECT_WALLET_PROVIDER_ID,
@@ -804,6 +814,7 @@ const actions: ActionTree<DirectState, RootState> = {
     { commit, dispatch },
     update: (sessions: StoredDirectSession[]) => StoredDirectSession[],
   ) {
+    const session = currentWalletSession();
     // One critical section (read, update, write) under the cross-tab wallet write lock.
     const next = (await dispatch(
       "wallet/wcUpdateItemFresh",
@@ -814,11 +825,13 @@ const actions: ActionTree<DirectState, RootState> = {
       },
       { root: true },
     )) as StoredDirectSession[];
-    commit("setSessions", next);
+    // Stored in the wallet it was for; a wallet opened meanwhile has its own list (AW-2026-131).
+    if (session === currentWalletSession()) commit("setSessions", next);
   },
 
   /** Hydrate site grants from the encrypted wallet blob (no network, no popups). */
   async loadSavedSessions({ commit, dispatch, rootState }) {
+    const session = currentWalletSession();
     const stored = parseStoredDirectSessions(
       await dispatch(
         "wallet/wcGetItemFresh",
@@ -826,6 +839,8 @@ const actions: ActionTree<DirectState, RootState> = {
         { root: true },
       ),
     );
+    // The sites of a wallet closed meanwhile do not belong into the memory of the next one.
+    if (session !== currentWalletSession()) return;
     commit(
       "setSessions",
       pruneDirectSessions(

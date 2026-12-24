@@ -17,14 +17,10 @@ import { RootState } from "@/store";
 import { useI18n } from "vue-i18n";
 import { computed } from "vue";
 import type { WalletAccount } from "@/store/wallet";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
+import { toKeyBytes } from "@/scripts/walletPersist";
 
-// Same as WalletAccount, but sk is additionally allowed to be a plain
-// number[] - this page defensively re-wraps it via toUint8Array() below in
-// case a stored account's key material didn't round-trip through
-// (de)serialization as an actual Uint8Array.
-type AccountWithSecret = Omit<WalletAccount, "sk"> & {
-  sk?: number[] | Uint8Array;
-};
+type AccountWithSecret = WalletAccount;
 
 type ExportStep = "step1" | "mn" | "shamir" | "shamir2";
 
@@ -57,6 +53,7 @@ const state = reactive<ExportState>({
   pwd: "",
   pwdChecked: false,
 });
+useLeaveOnLock();
 const currentAccount = computed(() =>
   store.state.wallet.privateAccounts.find(
     (a) => a.addr === route.params.account
@@ -83,7 +80,7 @@ const devJson = computed(() => {
   if (redacted.sk) {
     // Intentionally replacing the real key bytes with a display-only string
     // for this dev-info panel (see AW-2026-020 above) - sk's real type
-    // (number[] | Uint8Array) has no string member, so this needs a cast.
+    // (Uint8Array) has no string member, so this needs a cast.
     redacted.sk = "<redacted secret key>" as unknown as AccountWithSecret["sk"];
   }
   if (redacted.hdMnemonic) {
@@ -101,9 +98,6 @@ const devJson = computed(() => {
   return redacted;
 });
 
-const toUint8Array = (input: number[] | Uint8Array): Uint8Array => {
-  return input instanceof Uint8Array ? input : new Uint8Array(input);
-};
 // @spliterati/uint8's `uint8` type is a 256-member numeric literal union
 // (0x00 | 0x01 | ... | 0xff), which can't be produced from a runtime `number`
 // (e.g. user-entered shamirCount/shamirMin) without a cast - there's no way
@@ -135,7 +129,7 @@ const shamirBackup = async () => {
       state.shamirMin < 2 || state.shamirMin > state.shamirCount || state.shamirCount > 255) {
       throw new Error(t("account_export.shamir_invalid_threshold"));
     }
-    const secret = toUint8Array(state.json.sk);
+    const secret = toKeyBytes(state.json.sk);
     const shares = Shamir.split(
       secret.subarray(0, 32), // in first 32 bytes is the secret
       toUint8(state.shamirCount),
@@ -227,8 +221,7 @@ const algorandMnemonics = async () => {
     if (!state.json?.sk) {
       throw new Error("Private key is not stored for this account");
     }
-    const secret = toUint8Array(state.json.sk);
-    state.mn = algosdk.secretKeyToMnemonic(new Uint8Array(secret));
+    state.mn = algosdk.secretKeyToMnemonic(toKeyBytes(state.json.sk));
     state.shIndex = -1;
     state.state = "mn";
   } catch (err) {

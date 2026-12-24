@@ -6,6 +6,8 @@ import algosdk from "algosdk";
 import {
   assetAmountLabel,
   describeAccessList,
+  describeAppContents,
+  describeGroup,
   describeRejectVersion,
   describeTransfer,
 } from "../../src/scripts/txReview";
@@ -162,4 +164,68 @@ test.describe("application call resource references", () => {
     expect(describeAccessList(txn)).toEqual([]);
     expect(describeRejectVersion(txn)).toBeUndefined();
   });
+});
+
+// AW-2026-125: what an application call contains, e.g. who an ARC-200 transfer pays.
+test.describe("describeAppContents", () => {
+  const describeCall = (txn: algosdk.Transaction) => describeAppContents(txn, algosdk.encodeAddress);
+
+  test("an ARC-200 transfer shows its recipient and amount", () => {
+    const method = algosdk.ABIMethod.fromSignature("arc200_transfer(address,uint256)bool");
+    const txn = algosdk.makeApplicationCallTxnFromObject({
+      sender,
+      appIndex: 77n,
+      onComplete: algosdk.OnApplicationComplete.NoOpOC,
+      appArgs: [
+        method.getSelector(),
+        algosdk.ABIType.from("address").encode(receiver.toString()),
+        algosdk.ABIType.from("uint256").encode(5_000_000n),
+      ],
+      suggestedParams,
+    });
+    const { args } = describeCall(txn);
+    expect(args[0]).toEqual({ hex: "da7025b9" });
+    expect(args[1].address).toBe(receiver.toString());
+    expect(args[2].uint).toBe("5000000");
+    // A small number is not offered as an address.
+    expect(args[2].address).toBeUndefined();
+  });
+
+  test("text, numbers and references are listed", () => {
+    const txn = algosdk.makeApplicationCallTxnFromObject({
+      sender,
+      appIndex: 77n,
+      onComplete: algosdk.OnApplicationComplete.NoOpOC,
+      appArgs: [new TextEncoder().encode("swap"), algosdk.encodeUint64(42), new Uint8Array()],
+      accounts: [receiver],
+      foreignAssets: [31566704n],
+      foreignApps: [88n],
+      boxes: [{ appIndex: 0, name: new Uint8Array([1, 255]) }],
+      suggestedParams,
+    });
+    const contents = describeCall(txn);
+    expect(contents.args).toEqual([
+      { hex: "73776170", text: "swap" },
+      { hex: "000000000000002a", uint: "42" },
+      { hex: "" },
+    ]);
+    expect(contents.accounts).toEqual([receiver.toString()]);
+    expect(contents.assets).toEqual(["31566704"]);
+    expect(contents.apps).toEqual(["88"]);
+    expect(contents.boxes).toEqual([{ app: "0", name: "01ff" }]);
+  });
+
+  test("anything but an application call is empty", () => {
+    const empty = { args: [], accounts: [], assets: [], apps: [], boxes: [] };
+    expect(describeAppContents(undefined, algosdk.encodeAddress)).toEqual(empty);
+  });
+});
+
+test("describeGroup is set only for a grouped transaction", () => {
+  const make = (amount: bigint) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({ sender, receiver, amount, suggestedParams });
+  expect(describeGroup(make(1n))).toBeUndefined();
+  const [first, second] = algosdk.assignGroupID([make(1n), make(2n)]);
+  expect(describeGroup(first)).toBeTruthy();
+  expect(describeGroup(first)).toBe(describeGroup(second));
 });

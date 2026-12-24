@@ -18,6 +18,8 @@ import { hdSignTransactionBytes } from "../scripts/encoding/hdWallet";
 import { falconSignTransaction } from "../scripts/encoding/falcon";
 import { assertLiquidChallenge } from "../scripts/liquid/guards";
 import { pickSigningEnv } from "../scripts/signingEnv";
+import { toKeyBytes } from "../scripts/walletPersist";
+import { assertSameWalletSession, currentWalletSession } from "../scripts/walletSession";
 import {
   Arc60Error,
   computeArc60Digest,
@@ -468,6 +470,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { commit, rootState },
     payload: SignByPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const fromAccount = ensureAccount(rootState, payload.from);
     const slot = fromAccount.slot ?? 0;
     const epoch = rootState.signer.ledgerEpoch;
@@ -509,6 +512,7 @@ const actions: ActionTree<SignerState, RootState> = {
       | Uint8Array
       | Record<string, unknown>;
     const signedBytes = toSignedBytes(signedResult);
+    assertSameWalletSession(session);
     commit("setSigned", signedBytes);
     return signedBytes;
   },
@@ -516,6 +520,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { commit, rootState },
     payload: SignByPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const fromAccount = ensureAccount(rootState, payload.from);
     const connector = new WalletConnect({
       // WalletAccount["session"] is kept as `unknown` (see src/store/wallet.ts)
@@ -545,6 +550,7 @@ const actions: ActionTree<SignerState, RootState> = {
     };
     const response = await connector.sendCustomRequest(request);
     const signedBytes = new Uint8Array(Buffer.from(response[0], "base64"));
+    assertSameWalletSession(session);
     commit("setSigned", signedBytes);
     return signedBytes;
   },
@@ -552,6 +558,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { dispatch, commit },
     payload: SignByPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     // wcClient's own "init" action returns exactly this type (see
     // src/store/wcClient.ts's UniversalProviderInstance), but vuex's
     // dispatch() return type isn't tied to the action name, so it still
@@ -583,6 +590,7 @@ const actions: ActionTree<SignerState, RootState> = {
       throw new Error("Transaction has not been signed");
     }
     const signedBytes = new Uint8Array(Buffer.from(response[0], "base64"));
+    assertSameWalletSession(session);
     commit("setSigned", signedBytes);
     return signedBytes;
   },
@@ -590,6 +598,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { commit, rootState },
     payload: SignByPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const fromAccount = ensureAccount(rootState, payload.from);
     if (!fromAccount.hdRootAddr) {
       throw new Error("HD wallet root account address was not found");
@@ -608,6 +617,7 @@ const actions: ActionTree<SignerState, RootState> = {
       | Uint8Array
       | Record<string, unknown>;
     const signedBytes = toSignedBytes(signedResult);
+    assertSameWalletSession(session);
     commit("setSigned", signedBytes);
     return signedBytes;
   },
@@ -615,30 +625,20 @@ const actions: ActionTree<SignerState, RootState> = {
     { commit, rootState },
     payload: SignByPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const fromAccount = ensureAccount(rootState, payload.from);
     const rawPublicKey = fromAccount.falconPublicKey;
     const rawPrivateKey = fromAccount.falconPrivateKey;
     if (!rawPublicKey || !rawPrivateKey) {
       throw new Error("Falcon key material was not found for this account");
     }
-    // Persisted wallets round-trip through JSON, which turns Uint8Array into a
-    // plain index-keyed object (same normalization getSK/signMultisigBySk do).
-    const publicKey =
-      rawPublicKey instanceof Uint8Array
-        ? rawPublicKey
-        : Uint8Array.from(
-            Object.values(rawPublicKey as Record<string, number>),
-          );
-    const privateKey =
-      rawPrivateKey instanceof Uint8Array
-        ? rawPrivateKey
-        : Uint8Array.from(
-            Object.values(rawPrivateKey as Record<string, number>),
-          );
+    const publicKey = toKeyBytes(rawPublicKey);
+    const privateKey = toKeyBytes(rawPrivateKey);
     const signedBytes = await falconSignTransaction(payload.tx, {
       publicKey,
       privateKey,
     });
+    assertSameWalletSession(session);
     commit("setSigned", signedBytes);
     return signedBytes;
   },
@@ -646,6 +646,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { dispatch, commit },
     payload: SignByPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const sk: Uint8Array | null = await dispatch(
       "wallet/getSK",
       { addr: payload.from, env: payload.env },
@@ -655,6 +656,7 @@ const actions: ActionTree<SignerState, RootState> = {
       throw new Error("Private key not found");
     }
     const signedBytes = payload.tx.signTxn(sk);
+    assertSameWalletSession(session);
     commit("setSigned", signedBytes);
     return signedBytes;
   },
@@ -718,7 +720,8 @@ const actions: ActionTree<SignerState, RootState> = {
     if (signerAccount.sk) {
       const sk: Uint8Array | null = await dispatch(
         "wallet/getSK",
-        { addr: signerAccount.addr },
+        // The network of the request, so a rekey on the selected one picks no other key.
+        { addr: signerAccount.addr, env },
         { root: true },
       );
       if (!sk) {
@@ -817,6 +820,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { commit, rootState },
     payload: MultisigPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     if (!payload.txn) {
       throw new Error("Txn cannot be empty");
     }
@@ -836,6 +840,7 @@ const actions: ActionTree<SignerState, RootState> = {
     const sigInnerTxObj = algosdk.decodeSignedTransaction(sigInnerTx.blob);
     attachMultisigSubsig(signedTxn, payload.signator, sigInnerTxObj.sig);
     const ret = algosdk.encodeObj(signedTxn);
+    assertSameWalletSession(session);
     commit("setSigned", ret);
     return ret;
   },
@@ -844,6 +849,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { commit, rootState },
     payload: MultisigPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const signedTxn = decodeMultisigTxn(payload.msigTx);
     const txn = algosdk.decodeUnsignedTransaction(
       algosdk.encodeObj(signedTxn.txn),
@@ -864,6 +870,7 @@ const actions: ActionTree<SignerState, RootState> = {
     );
     attachMultisigSubsig(signedTxn, payload.signator, sig);
     const ret = algosdk.encodeObj(signedTxn);
+    assertSameWalletSession(session);
     commit("setSigned", ret);
     return ret;
   },
@@ -871,6 +878,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { dispatch, commit },
     payload: MultisigPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const signedTxn = decodeMultisigTxn(payload.msigTx);
     const txn = algosdk.decodeUnsignedTransaction(
       algosdk.encodeObj(signedTxn.txn),
@@ -882,6 +890,7 @@ const actions: ActionTree<SignerState, RootState> = {
     const sigInnerTxObj = algosdk.decodeSignedTransaction(sigInnerTx);
     attachMultisigSubsig(signedTxn, payload.signator, sigInnerTxObj.sig);
     const ret = algosdk.encodeObj(signedTxn);
+    assertSameWalletSession(session);
     commit("setSigned", ret);
     return ret;
   },
@@ -889,6 +898,7 @@ const actions: ActionTree<SignerState, RootState> = {
     { dispatch, commit, rootState },
     payload: MultisigPayload,
   ): Promise<Uint8Array<ArrayBufferLike>> {
+    const session = currentWalletSession();
     const signedTxn = decodeMultisigTxn(payload.msigTx);
     const txn = algosdk.decodeUnsignedTransaction(
       algosdk.encodeObj(signedTxn.txn),
@@ -909,6 +919,7 @@ const actions: ActionTree<SignerState, RootState> = {
     const sigInnerTxObj = algosdk.decodeSignedTransaction(sigInnerTx);
     attachMultisigSubsig(signedTxn, payload.signator, sigInnerTxObj.sig);
     const ret = algosdk.encodeObj(signedTxn);
+    assertSameWalletSession(session);
     commit("setSigned", ret);
     return ret;
   },

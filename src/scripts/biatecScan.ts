@@ -1,6 +1,7 @@
 import { BiatecScanClient } from "@/scripts/generated/biatecScan";
 import { getExplorerApiBaseUrl } from "@/scripts/explorer";
 import store from "@/store";
+import { hasKeyBytes } from "@/scripts/walletPersist";
 import { BIATEC_SCAN_REALM } from "@/scripts/encoding/arc14";
 
 // Native chain asset (ALGO on Algorand, VOI on Voi, ...) is reported by the
@@ -17,12 +18,16 @@ export const NATIVE_ASSET_ID = 0n;
 // wallet: the token carries the signer's address, so using a different one would tell the API
 // which addresses belong together (AW-2026-098). Wallet-wide views pass no account and stay
 // anonymous.
-const getSigningAccountAddr = (account: string | undefined): string | undefined =>
-  account
-    ? store.state.wallet.privateAccounts.find(
-        (a) => a.addr === account && a.sk && a.sk.length > 0
-      )?.addr
-    : undefined;
+//
+// The same holds for a rekeyed account: another key signs for it, so a login would link the two
+// addresses (or, when that key is missing or on a device, raise an error or a prompt each time
+// the assets are shown).
+const getSigningAccountAddr = (account: string | undefined): string | undefined => {
+  const viewed = store.state.wallet.privateAccounts.find((a) => a.addr === account);
+  if (!viewed || !hasKeyBytes(viewed.sk)) return undefined;
+  const rekeyedTo = viewed.data?.[store.state.config.env]?.rekeyedTo;
+  return rekeyedTo && rekeyedTo !== viewed.addr ? undefined : viewed.addr;
+};
 
 // arc14/signAuthTx always signs against the wallet's *currently selected*
 // network (it builds the auth transaction from store.state.config's algod
@@ -33,9 +38,9 @@ const getArc14AuthHeader = async (
   viewedAccount: string | undefined
 ): Promise<string | undefined> => {
   if (env !== store.state.config.env) return undefined;
-  const account = getSigningAccountAddr(viewedAccount);
-  if (!account) return undefined;
   try {
+    const account = getSigningAccountAddr(viewedAccount);
+    if (!account) return undefined;
     // Vuex's dispatch() is untyped (returns Promise<any>) - arc14/signAuthTx
     // itself resolves to `string | undefined` (see src/store/arc14.ts).
     return (await store.dispatch("arc14/signAuthTx", {

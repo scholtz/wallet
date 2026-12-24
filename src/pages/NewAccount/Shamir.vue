@@ -11,6 +11,7 @@ import algosdk from "algosdk";
 
 import { useRouter } from "vue-router";
 import { RootState } from "@/store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import { useI18n } from "vue-i18n";
 import { getErrorMessage } from "@/scripts/errors";
 const { t } = useI18n();
@@ -134,6 +135,7 @@ const recover = async () => {
     await store.dispatch("toast/openError", error);
   }
 };
+useLeaveOnLock();
 onMounted(async () => {
   await store.dispatch("wallet/prolong");
 });

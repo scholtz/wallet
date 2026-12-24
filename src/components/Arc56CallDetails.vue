@@ -122,7 +122,13 @@ watch(
   { immediate: true },
 );
 
-const trustSeverity = computed(() => arc56TrustSeverity(decoded.value?.trust));
+// A node the user configured by hand can report any program: never presented as confirmed.
+const unverifiedNode = computed(
+  () => store.state.config.env === "custom" && decoded.value?.trust === "verified",
+);
+const trustSeverity = computed(() =>
+  unverifiedNode.value ? "warn" : arc56TrustSeverity(decoded.value?.trust),
+);
 const trustTitleKey = computed(() => arc56TrustTitleKey(decoded.value?.trust));
 const trustDescKey = computed(() => arc56TrustDescKey(decoded.value?.trust));
 
@@ -299,8 +305,13 @@ watch(
     </div>
     <template v-else-if="decoded">
       <Message :severity="trustSeverity" class="m-0 mb-2">
-        <div class="arc56-trust-title">{{ t(trustTitleKey) }}</div>
-        <div class="arc56-trust-desc">{{ t(trustDescKey) }}</div>
+        <div v-if="unverifiedNode" class="arc56-trust-desc" data-testid="arc56-unverified-node">
+          {{ t("arc56.reason_unverified_node") }}
+        </div>
+        <template v-else>
+          <div class="arc56-trust-title">{{ t(trustTitleKey) }}</div>
+          <div class="arc56-trust-desc">{{ t(trustDescKey) }}</div>
+        </template>
       </Message>
 
       <div v-if="decoded.contract" class="arc56-contract-name">

@@ -10,11 +10,14 @@ import {
   admitSignData,
   admitTransactions,
   MAX_DAPP_FEE_MICROALGOS,
+  LIQUID_CHALLENGE_MAX_BYTES,
   assertLiquidChallenge,
   assertLiquidServiceOrigin,
   countPending,
   findUnauthorizedSenders,
+  peerLink,
   sanitizePeerMetadata,
+  sanitizeWalletConnectPeer,
 } from "../../src/scripts/liquid/guards";
 import { LiquidErrorCode } from "../../src/scripts/liquid/protocol";
 
@@ -343,8 +346,17 @@ test.describe("admitTransactions fee ceiling", () => {
     ).toBe(false);
   });
 
-  test("ignores the fee of a pre-signed transaction (the wallet never signs it)", () => {
-    expect(admit(900_000_000n, { preSigned: true }).ok).toBe(true);
+  // AW-2026-137: "already signed" is only what the dApp says, so it exempts foreign accounts only.
+  test("a pre-signed envelope exempts a foreign account, never one of the wallet's own", () => {
+    expect(admit(900_000_000n, { preSigned: true }).ok).toBe(false);
+    expect(admit(1000n, { preSigned: true }).ok).toBe(true);
+    expect(
+      admitTransactions({
+        transactions: [{ sender: "X", type: "pay", fee: 900_000_000n, preSigned: true }],
+        approved: ["A"],
+        own: ["A"],
+      }).ok,
+    ).toBe(true);
   });
 
   // AW-2026-115: `signers: []` is not enforced by the signing path, so it must not exempt a
@@ -373,6 +385,55 @@ test.describe("admitTransactions fee ceiling", () => {
           own: ["A"],
         }),
       ).toMatchObject({ ok: false, code: REQUEST_ERROR.invalid });
+    }
+  });
+});
+
+// AW-2026-127: a multisig LogicSig delegation is "MsigProgram" + 32 byte address + program.
+test.describe("assertLiquidChallenge multisig delegation", () => {
+  const delegation = (programBytes: number) => {
+    const bytes = new Uint8Array(11 + 32 + programBytes).fill(6);
+    bytes.set(new TextEncoder().encode("MsigProgram"), 0);
+    return bytes;
+  };
+
+  test("refuses a delegation of any program length", () => {
+    for (const length of [0, 1, 3, 5, 21, 100]) {
+      expect(() => assertLiquidChallenge(delegation(length))).toThrow();
+    }
+  });
+
+  test("refuses the prefix even inside the length limit", () => {
+    expect(() => assertLiquidChallenge(delegation(0).slice(0, 32))).toThrow(/signing payload/);
+  });
+
+  test("the length limit alone is shorter than the shortest delegation", () => {
+    expect(LIQUID_CHALLENGE_MAX_BYTES).toBeLessThan(11 + 32);
+    expect(() =>
+      assertLiquidChallenge(new Uint8Array(LIQUID_CHALLENGE_MAX_BYTES).fill(9)),
+    ).not.toThrow();
+    expect(() =>
+      assertLiquidChallenge(new Uint8Array(LIQUID_CHALLENGE_MAX_BYTES + 1).fill(9)),
+    ).toThrow(/valid-length/);
+  });
+});
+
+test.describe("WalletConnect peers", () => {
+  test("the declared address stays visible, capped, whatever its form", () => {
+    const of = (url: string) =>
+      sanitizeWalletConnectPeer({ name: "Known name", description: "", url, icons: ["http://x/i.png"] });
+    expect(of("evil.example").url).toBe("evil.example");
+    expect(of("http://localhost:3000").url).toBe("http://localhost:3000");
+    expect(of("x".repeat(2000)).url).toHaveLength(512);
+    expect(of("evil.example").icons).toEqual([]);
+  });
+  test("only https becomes a link", () => {
+    expect(peerLink("https://dapp.example/a")).toBe("https://dapp.example/a");
+    expect(peerLink("dapp.example")).toBe("https://dapp.example");
+    expect(peerLink("//dapp.example")).toBe("https://dapp.example");
+    expect(peerLink("dapp.example:8443")).toBe("https://dapp.example:8443");
+    for (const url of ["", undefined, "http://dapp.example", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html,x", "httpx://a", "not a host"]) {
+      expect(peerLink(url), String(url)).toBeUndefined();
     }
   });
 });
