@@ -11,7 +11,7 @@ import {
   setupFreshWallet,
   spaNavigate,
 } from "../support/wallet";
-import { mockAccount, mockAlgod } from "../support/chain";
+import { mockAccount, mockAlgod, type MockedAccount } from "../support/chain";
 
 interface StoreHost extends Element {
   __vue_app__?: {
@@ -323,6 +323,69 @@ test.describe("Keys of a reopened wallet", () => {
     await expect(page.locator("h1")).toBeVisible();
     await lockAndUnlock(page);
     await expect(page).not.toHaveURL(/\/new-account\/wc/);
+  });
+
+  test("the 2FA setup and the ARC-14 login page are left when the wallet locks (AW-2026-137)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    await dispatchStore(page, "config/setNoRedirect");
+
+    await spaNavigate(page, `/arc14/${address}`);
+    await page.locator("#realm").fill("Service#ARC14");
+    await page.getByRole("button", { name: "Sign authentication transaction" }).click();
+    await expect(page.locator("textarea")).toHaveValue(/^SigTx /);
+    await lockAndUnlock(page);
+    await expect(page).not.toHaveURL(/\/arc14\//);
+    await spaNavigate(page, `/arc14/${address}`);
+    await expect(page.locator("textarea")).toHaveValue("");
+
+    await spaNavigate(page, "/new-account/2fa");
+    await expect(page.locator("h1")).toBeVisible();
+    await lockAndUnlock(page);
+    await expect(page).not.toHaveURL(/\/new-account\/2fa/);
+  });
+
+  test("showing assets signs a price login only for an account that signs itself (AW-2026-128)", async ({
+    page,
+  }) => {
+    const logins: (string | undefined)[] = [];
+    await page.route(/api\.algorand\.scan\.biatec\.io\/api\/asset/, (route) => {
+      const headers = {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "*, authorization",
+      };
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      logins.push(route.request().headers()["authorization"]);
+      return route.fulfill({ json: [], headers });
+    });
+    const chain: MockedAccount = {};
+    await mockAccount(page, chain);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    await lockAndUnlock(page);
+    await spaNavigate(page, `/account/assets/${address}`);
+    await expect.poll(() => logins.length).toBeGreaterThan(0);
+    expect(logins.at(-1)).toMatch(/^SigTx /);
+
+    // Rekeyed away: its key is still in the wallet, but cannot sign for it any more.
+    // Recorded, not looked for on screen: an error toast is gone again by itself.
+    const errorToasts: string[] = [];
+    page.on("console", (message) => {
+      if (message.text().startsWith("Error:")) errorToasts.push(message.text());
+    });
+    chain.authAddr = algosdk.generateAccount().addr.toString();
+    await spaNavigate(page, "/accounts");
+    const before = logins.length;
+    await spaNavigate(page, `/account/assets/${address}`);
+    await expect.poll(() => logins.length).toBeGreaterThan(before);
+    expect(logins.at(-1)).toBeUndefined();
+    // Naming the missing signer once is intended; an attempt to sign with it is not.
+    expect(errorToasts.filter((text) => !text.includes("is currently signed by"))).toEqual([]);
   });
 
   test("the connected sites of a closed wallet are not loaded late (AW-2026-131)", async ({ page }) => {

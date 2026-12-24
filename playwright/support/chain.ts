@@ -13,6 +13,8 @@ export interface MockedAccount {
   /** microAlgo balance (default 5 ALGO). */
   algo?: number;
   assets?: MockedAsset[];
+  /** Address the account is rekeyed to; read at each lookup, so a test may set it later. */
+  authAddr?: string;
 }
 
 /**
@@ -29,6 +31,7 @@ export async function mockAccount(page: Page, account: MockedAccount = {}) {
         "current-round": 100,
         account: {
           address,
+          "auth-addr": account.authAddr,
           amount: algo,
           "amount-without-pending-rewards": algo,
           "min-balance": 200_000,

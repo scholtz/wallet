@@ -52,6 +52,7 @@ import { ref, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import MainLayout from "../layouts/Main.vue";
 import { useStore } from "../store";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 import { scheduleClipboardClear } from "@/scripts/clipboard";
 import { useToast } from "primevue/usetoast";
 import { useI18n } from "vue-i18n";
@@ -64,6 +65,8 @@ const route = useRoute();
 const handoff = useSignAllHandoff();
 const toast = useToast();
 const { t } = useI18n();
+// The signed login token must not stay on screen after the wallet locks.
+useLeaveOnLock();
 
 const processingSigning = ref(false);
 const output = ref("");
