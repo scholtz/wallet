@@ -279,7 +279,15 @@ test.describe("Node and input safety", () => {
       }),
     );
     await page.route(/AlgorandPublicData\/.*nonodes-v1\.0/, (route) =>
-      route.fulfill({ json: [{ host: "https://paid.example", registrationRequired: true }] }),
+      // An indexer alone does not make the network usable.
+      route.fulfill({
+        json: [
+          {
+            host: "https://listed.example",
+            registrationRequired: !route.request().url().includes("/indexer/"),
+          },
+        ],
+      }),
     );
     await page.route("https://my-node.example/**", (route) => route.fulfill({ json: {} }));
     await setupFreshWallet(page);

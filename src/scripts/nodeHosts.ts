@@ -17,11 +17,11 @@ export interface NetworkHosts {
 }
 
 /**
- * `undefined` when no node of the network is known: it cannot be switched to, and the present
- * hosts and tokens stay together, unchanged.
+ * `undefined` when no node (algod) of the network is known, an indexer alone is not enough: it
+ * cannot be switched to, and the present hosts and tokens stay together, unchanged.
  */
 export function hostsForNetworkSwitch(next: NetworkHosts): Required<NetworkHosts> | undefined {
-  if (!next.algod && !next.indexer) return undefined;
+  if (!next.algod) return undefined;
   return {
     algod: next.algod,
     participation: next.participation,

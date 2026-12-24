@@ -45,6 +45,11 @@ test.describe("hostsForNetworkSwitch (AW-2026-134)", () => {
   test("a network without nodes leaves the user's configuration alone", () => {
     expect(hostsForNetworkSwitch({ algod: "", participation: "", indexer: "" })).toBeUndefined();
   });
+
+  test("an indexer alone is not enough, a node alone is", () => {
+    expect(hostsForNetworkSwitch({ ...hosts, algod: "" })).toBeUndefined();
+    expect(hostsForNetworkSwitch({ ...hosts, indexer: "" })).toMatchObject({ algod: "https://algod", indexer: "" });
+  });
 });
 
 test.describe("tokenForHost (AW-2026-134)", () => {
