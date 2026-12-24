@@ -459,7 +459,8 @@ test.describe("Review before signing", () => {
           };
         };
       });
-      await store.dispatch("wc/enableWc1");
+      // Pressed twice: every connection must still exist only once.
+      await Promise.all([store.dispatch("wc/enableWc1"), store.dispatch("wc/enableWc1")]);
       const open = store.state.wc.connectors.length;
       const late = store.dispatch("wc/enableWc1");
       await store.dispatch("wallet/logout");

@@ -46,7 +46,7 @@
             <TabPanels>
               <TabPanel value="0">
                 <div v-if="!wc1Enabled">
-                  <Button @click="clickEnableWc1">
+                  <Button :loading="enablingWc1" @click="clickEnableWc1">
                     {{ $t("connect.enable_wc1") }}
                   </Button>
                 </div>
@@ -844,7 +844,9 @@ const clickDisconnectSession = async (topic: string) => {
   }
 };
 
+const enablingWc1 = ref(false);
 const clickEnableWc1 = async () => {
+  enablingWc1.value = true;
   try {
     await store.dispatch("wc/enableWc1");
   } catch (ex) {
@@ -854,6 +856,8 @@ const clickEnableWc1 = async () => {
       detail: ex,
       life: 5000,
     });
+  } finally {
+    enablingWc1.value = false;
   }
 };
 
