@@ -52,6 +52,7 @@
           <div class="col-12 md:col-10">
             <InputText
               id="algodHost"
+              :key="`algodHost-${refusedHosts}`"
               :modelValue="algodHost"
               @change="hostEntered('algodHost', $event.target.value)"
               :disabled="env != 'custom'"
@@ -104,6 +105,7 @@
           <div class="col-12 md:col-10">
             <InputText
               id="participationHost"
+              :key="`participationHost-${refusedHosts}`"
               :modelValue="participationHost"
               @change="hostEntered('participationHost', $event.target.value)"
               type="text"
@@ -141,6 +143,7 @@
           <div class="col-12 md:col-10">
             <InputText
               id="indexerHost"
+              :key="`indexerHost-${refusedHosts}`"
               :modelValue="indexerHost"
               @change="hostEntered('indexerHost', $event.target.value)"
               type="text"
@@ -365,6 +368,7 @@ export default {
       passw2: "",
       passw3: "",
       b64wallet: "",
+      refusedHosts: 0,
       algodHost: "",
       algodToken: "",
       participationHost: "",
@@ -600,8 +604,13 @@ export default {
     // Applied when the user has finished typing: each half-typed address would otherwise be stored,
     // and count as another server, which costs the token of the present one (AW-2026-134).
     hostEntered(field, host) {
-      if (isNodeHost(host)) this[field] = host.trim();
-      else this.openError(this.$t("settings.invalid_host"));
+      if (isNodeHost(host)) {
+        this[field] = host.trim();
+        return;
+      }
+      // Shows the host in use again: a token entered next to a refused one would be sent to it.
+      this.refusedHosts++;
+      this.openError(this.$t("settings.invalid_host"));
     },
     updateConfig() {
       const publicListItem1 = this.publicList.find(

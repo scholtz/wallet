@@ -139,6 +139,11 @@ test.describe("Node and input safety", () => {
     await host.fill("");
     await host.blur();
     await expect(page.locator(".p-toast-message").first()).toContainText("full address");
+    await expect(host).toHaveValue("https://my-node.example");
+    // A refused address is not left standing next to the token field, which belongs to the old host.
+    await host.fill("other-node.example:4001");
+    await host.blur();
+    await expect(host).toHaveValue("https://my-node.example");
     expect(await config(page)).toMatchObject({ algod: "https://my-node.example", algodToken: "private-token" });
     await host.fill("https://my-node.exampl");
     await host.fill("https://my-node.example");
