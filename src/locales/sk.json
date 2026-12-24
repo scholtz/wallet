@@ -1150,6 +1150,7 @@
     "wc1_tab": "WalletConnect v1",
     "wc2_tab": "WalletConnect v2",
     "enable_wc1": "Povoliť WalletConnect v1",
+    "wc1_not_restored": "Počet uložených pripojení WalletConnect v1, ktoré sa nedajú načítať: {count}. Pripojte sa k týmto aplikáciám znova.",
     "active_sessions": "Aktívne relácie",
     "all_addresses": "Vybrané všetky adresy",
     "simulation_title": "Náhľad nahlásený uzlom",

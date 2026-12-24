@@ -1150,6 +1150,7 @@
     "wc1_tab": "WalletConnect v1",
     "wc2_tab": "WalletConnect v2",
     "enable_wc1": "WalletConnect v1'i etkinleştir",
+    "wc1_not_restored": "Okunamayan kayıtlı WalletConnect v1 bağlantısı sayısı: {count}. Bu uygulamalara yeniden bağlanın.",
     "active_sessions": "Aktif oturumlar",
     "all_addresses": "Tüm adresler seçildi",
     "simulation_title": "Düğüm tarafından bildirilen önizleme",

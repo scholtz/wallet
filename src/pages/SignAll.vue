@@ -680,6 +680,16 @@ const arc56SummaryTransactions = computed(() =>
                   {{ describeArc200Call(slotProps.data.txn)?.method }}
                   {{ describeArc200Call(slotProps.data.txn)?.amount }}
                   ({{ t("connect.asset_metadata_unknown") }})
+                  <!-- `transferFrom` takes the tokens of another holder than the sender. -->
+                  <div
+                    v-if="describeArc200Call(slotProps.data.txn)?.from"
+                    data-testid="signall-token-holder"
+                  >
+                    {{ t("connect.from") }}:
+                    <AlgorandAddress
+                      :address="describeArc200Call(slotProps.data.txn)?.from ?? ''"
+                    />
+                  </div>
                 </div>
               </div>
             </template>

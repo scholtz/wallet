@@ -6,12 +6,13 @@ export interface WalletRecord {
   data: string;
 }
 
-// The "wc" table's schema (WalletConnect-related persisted key/value rows)
-// is not currently read/written anywhere in the app (only "wallets" is used
-// via src/store/wallet.ts) - kept typed to its indexed columns only.
+/** A saved WalletConnect v1 connection (src/shared/wc.ts); `data` is encrypted like the wallet. */
 export interface WcRecord {
   id: string;
+  /** Name of the wallet it belongs to. */
   name: string;
+  addr: string;
+  data: string;
 }
 
 class AWalletDb extends Dexie {

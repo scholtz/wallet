@@ -1150,6 +1150,7 @@
     "wc1_tab": "WalletConnect v1",
     "wc2_tab": "WalletConnect v2",
     "enable_wc1": "Включить WalletConnect v1",
+    "wc1_not_restored": "Сохранённых подключений WalletConnect v1, которые не удалось прочитать: {count}. Подключитесь к этим приложениям заново.",
     "active_sessions": "Активные сессии",
     "all_addresses": "Выбраны все адреса",
     "simulation_title": "Предпросмотр, сообщённый узлом",

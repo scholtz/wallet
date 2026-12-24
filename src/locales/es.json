@@ -1150,6 +1150,7 @@
     "wc1_tab": "WalletConnect v1",
     "wc2_tab": "WalletConnect v2",
     "enable_wc1": "Habilitar WalletConnect v1",
+    "wc1_not_restored": "Conexiones guardadas de WalletConnect v1 que no se pudieron leer: {count}. Vuelve a conectarte a estas aplicaciones.",
     "active_sessions": "Sesiones activas",
     "all_addresses": "Todas las direcciones seleccionadas",
     "simulation_title": "Vista previa informada por el nodo",

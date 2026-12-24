@@ -857,7 +857,10 @@ const enablingWc1 = ref(false);
 const clickEnableWc1 = async () => {
   enablingWc1.value = true;
   try {
-    await store.dispatch("wc/enableWc1");
+    const unreadable = (await store.dispatch("wc/enableWc1")) as number;
+    if (unreadable > 0) {
+      await store.dispatch("toast/openError", t("connect.wc1_not_restored", { count: unreadable }));
+    }
   } catch (ex) {
     await store.dispatch("toast/openError", {
       severity: "error",

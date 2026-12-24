@@ -1150,6 +1150,7 @@
     "wc1_tab": "WalletConnect v1",
     "wc2_tab": "WalletConnect v2",
     "enable_wc1": "WalletConnect v1 inschakelen",
+    "wc1_not_restored": "Opgeslagen WalletConnect v1-verbindingen die niet konden worden gelezen: {count}. Maak opnieuw verbinding met deze apps.",
     "active_sessions": "Actieve sessies",
     "all_addresses": "Alle adressen geselecteerd",
     "simulation_title": "Door node gerapporteerde voorvertoning",

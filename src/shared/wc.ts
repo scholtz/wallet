@@ -406,36 +406,42 @@ const clear = (): void => {
   store.commit("wc/clear");
 };
 
-/** Brings back the saved connections of the open wallet; each record takes a key derivation. */
-const restoreSaved = async (walletSession: number): Promise<void> => {
+/**
+ * Brings back the saved connections of the open wallet; each record takes a key derivation.
+ * Returns how many could not be read.
+ */
+const restoreSaved = async (walletSession: number): Promise<number> => {
   clear();
   const store = requireStore();
   const name = store.state.wallet.name;
+  let unreadable = 0;
   for (const { addr, data } of await wcTable.where({ name }).toArray()) {
     try {
       const plain = await store.dispatch("wallet/decrypt", { data });
       // A connector created after the wallet was closed would stay connected for the next one.
-      if (walletSession !== currentWalletSession()) return;
+      if (walletSession !== currentWalletSession()) return 0;
       restoreConnector(addr, JSON.parse(plain) as WalletConnectV1Session);
     } catch (error) {
       // One unreadable record must not keep the other connections from coming back.
       console.error("Failed to restore a WalletConnect v1 session", error);
+      unreadable++;
     }
   }
+  return unreadable;
 };
 
 /**
  * The running restore. A second one next to it would create every connection twice, and only the
  * later copy could be closed again.
  */
-let restoring: { walletSession: number; done: Promise<void> } | undefined;
+let restoring: { walletSession: number; done: Promise<number> } | undefined;
 
 export default (() => ({
   initialize: (store: Store<RootState>) => {
     state.store = store;
   },
   clear,
-  restore: (): Promise<void> => {
+  restore: (): Promise<number> => {
     const walletSession = currentWalletSession();
     if (restoring?.walletSession === walletSession) return restoring.done;
     const run = {

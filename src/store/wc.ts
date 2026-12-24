@@ -655,10 +655,13 @@ const actions: ActionTree<WcState, RootState> = {
     }
     await dispatch("refreshActiveSessions");
   },
-  async enableWc1({ commit }) {
+  /** Returns how many saved connections could not be read, 0 when the wallet was closed meanwhile. */
+  async enableWc1({ commit }): Promise<number> {
     const session = currentWalletSession();
-    await wc.restore();
-    if (session === currentWalletSession()) commit("setWc1Enabled", true);
+    const unreadable = await wc.restore();
+    if (session !== currentWalletSession()) return 0;
+    commit("setWc1Enabled", true);
+    return unreadable;
   },
   async rejectSession({ commit, state }, payload: RejectSessionPayload) {
     const { web3wallet } = state;

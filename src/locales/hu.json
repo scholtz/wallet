@@ -1150,6 +1150,7 @@
     "wc1_tab": "WalletConnect v1",
     "wc2_tab": "WalletConnect v2",
     "enable_wc1": "WalletConnect v1 engedélyezése",
+    "wc1_not_restored": "Nem olvasható mentett WalletConnect v1 kapcsolatok száma: {count}. Csatlakozzon újra ezekhez az alkalmazásokhoz.",
     "active_sessions": "Aktív munkamenetek",
     "all_addresses": "Minden cím kiválasztva",
     "simulation_title": "Csomópont által jelentett előnézet",

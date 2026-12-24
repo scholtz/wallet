@@ -5,10 +5,12 @@ import algosdk from "algosdk";
 import { generateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import {
+  DEFAULT_WALLET_PASSWORD,
   activeAccount,
   commitStore,
   createBasicAccount,
   dispatchStore,
+  lockAndUnlock,
   setupFreshWallet,
   spaNavigate,
 } from "../support/wallet";
@@ -59,6 +61,43 @@ function arc200Transfer(sender: string, receiver: string, amount: bigint) {
     ],
     suggestedParams,
   });
+}
+
+/** A saved WalletConnect v1 connection, as the wallet stores it after a dApp connected. */
+async function saveWalletConnectV1(page: Page, address: string) {
+  await page.evaluate(async (addr) => {
+    const host = document.querySelector("#app") as StoreHost | null;
+    const store = host?.__vue_app__?.config.globalProperties.$store;
+    if (!store) throw new Error("no store");
+    const data = await store.dispatch("wallet/encrypt", {
+      data: JSON.stringify({
+        connected: true,
+        accounts: [addr],
+        chainId: 4160,
+        bridge: "https://bridge.example",
+        key: "ab".repeat(32),
+        clientId: "client-1",
+        clientMeta: null,
+        peerId: "peer-1",
+        peerMeta: { name: "Old dApp", url: "https://old.example", description: "", icons: [] },
+        handshakeId: 1,
+        handshakeTopic: "topic",
+      }),
+    });
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("AWallet");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const put = open.result.transaction("wc", "readwrite").objectStore("wc");
+        const request = put.put({ id: "client-1", name: store.state.wallet.name, addr, data });
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          open.result.close();
+          resolve();
+        };
+      };
+    });
+  }, address);
 }
 
 /** A WalletConnect v2 session with one pending payment request, without a relay. */
@@ -428,38 +467,11 @@ test.describe("Review before signing", () => {
     await mockAccount(page);
     await setupFreshWallet(page);
     const { address } = await createBasicAccount(page, "Basic Account");
-    const result = await page.evaluate(async (addr) => {
+    await saveWalletConnectV1(page, address);
+    const result = await page.evaluate(async () => {
       const host = document.querySelector("#app") as StoreHost | null;
       const store = host?.__vue_app__?.config.globalProperties.$store;
       if (!store) throw new Error("no store");
-      const data = await store.dispatch("wallet/encrypt", {
-        data: JSON.stringify({
-          connected: true,
-          accounts: [addr],
-          chainId: 4160,
-          bridge: "https://bridge.example",
-          key: "ab".repeat(32),
-          clientId: "client-1",
-          clientMeta: null,
-          peerId: "peer-1",
-          peerMeta: { name: "Old dApp", url: "https://old.example", description: "", icons: [] },
-          handshakeId: 1,
-          handshakeTopic: "topic",
-        }),
-      });
-      await new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open("AWallet");
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const put = open.result.transaction("wc", "readwrite").objectStore("wc");
-          const request = put.put({ id: "client-1", name: store.state.wallet.name, addr, data });
-          request.onerror = () => reject(request.error);
-          request.onsuccess = () => {
-            open.result.close();
-            resolve();
-          };
-        };
-      });
       // Pressed twice: every connection must still exist only once.
       await Promise.all([store.dispatch("wc/enableWc1"), store.dispatch("wc/enableWc1")]);
       const open = store.state.wc.connectors.length;
@@ -467,8 +479,58 @@ test.describe("Review before signing", () => {
       await store.dispatch("wallet/logout");
       await late;
       return { open, closed: store.state.wc.connectors.length, enabled: !!store.state.wc.wc1Enabled };
-    }, address);
+    });
     expect(result).toEqual({ open: 1, closed: 0, enabled: false });
+  });
+
+  test("a saved WalletConnect v1 connection survives a password change, a lost one is named (AW-2026-132)", async ({
+    page,
+  }) => {
+    const password = "Another-Pass-99";
+    await page.routeWebSocket(/bridge\.example/, () => undefined);
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    await saveWalletConnectV1(page, address);
+    await dispatchStore(page, "wallet/changePassword", {
+      passw1: DEFAULT_WALLET_PASSWORD,
+      passw2: password,
+      passw3: password,
+    });
+    const enable = async () => {
+      await spaNavigate(page, `/account/connect/${address}`);
+      await page.getByRole("tab", { name: "WalletConnect v1" }).click();
+      await page.getByRole("button", { name: "Enable WalletConnect v1" }).click();
+      await expect(page.locator("#uriWc1")).toBeVisible();
+    };
+    await lockAndUnlock(page, password);
+    await enable();
+    await expect(page.getByText("Old dApp")).toBeVisible();
+    await expect(page.locator(".p-toast-message")).toHaveCount(0);
+
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("AWallet");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const wc = open.result.transaction("wc", "readwrite").objectStore("wc");
+            const row = wc.get("client-1");
+            row.onsuccess = () => {
+              const put = wc.put({ ...(row.result as object), data: "unreadable" });
+              put.onerror = () => reject(put.error);
+              put.onsuccess = () => {
+                open.result.close();
+                resolve();
+              };
+            };
+          };
+        }),
+    );
+    await lockAndUnlock(page, password);
+    await enable();
+    await expect(page.locator(".p-toast-message").first()).toContainText("could not be read: 1");
+    await expect(page.getByText("Old dApp")).toHaveCount(0);
   });
 
   test("an ARC-200 transfer names its receiver and amount in the row (AW-2026-126)", async ({ page }) => {
@@ -508,6 +570,42 @@ test.describe("Review before signing", () => {
     await spaNavigate(page, "/signAll");
     await expect(page.getByTestId("signall-receiver")).toContainText(shortAddress(receiver));
     await expect(page.getByTestId("signall-token-amount")).toContainText("5000000");
+    await expect(page.getByTestId("signall-token-holder")).toHaveCount(0);
+
+    // `transferFrom` takes the tokens of someone else: the row says of whom.
+    const holder = algosdk.generateAccount().addr.toString();
+    const from = algosdk.encodeUnsignedTransaction(
+      algosdk.makeApplicationCallTxnFromObject({
+        sender: address,
+        appIndex: 77,
+        onComplete: algosdk.OnApplicationComplete.NoOpOC,
+        appArgs: [
+          algosdk.ABIMethod.fromSignature("arc200_transferFrom(address,address,uint256)bool").getSelector(),
+          algosdk.ABIType.from("address").encode(holder),
+          algosdk.ABIType.from("address").encode(receiver),
+          algosdk.ABIType.from("uint256").encode(1000n),
+        ],
+        suggestedParams,
+      }),
+    );
+    const second = await encodeLiquidMessage(
+      buildRequest(LiquidReference.signTransactionsRequest, {
+        providerId: "test",
+        txns: [{ txn: Buffer.from(from).toString("base64") }],
+      }),
+    );
+    await spaNavigate(page, "/accounts");
+    await dispatchStore(page, "liquid/handleMessage", { requestId: "r1", payload: second });
+    await page.evaluate(async () => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      const requests = store?.state.liquid.requests as { transactions: { txn: object }[] }[];
+      const last = requests[requests.length - 1];
+      await store?.dispatch("signer/toSignArray", { txs: [last.transactions[0].txn] });
+    });
+    await spaNavigate(page, "/signAll");
+    await expect(page.getByTestId("signall-token-holder")).toContainText(shortAddress(holder));
+    await expect(page.getByTestId("signall-receiver")).toContainText(shortAddress(receiver));
   });
 
   test("a WalletConnect proposal is shown with a bounded name and https links only", async ({ page }) => {

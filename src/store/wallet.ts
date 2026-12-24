@@ -556,6 +556,25 @@ const pushNewAccount = (state: WalletState, account: WalletAccount): void => {
   throw new Error("This account is already present in the wallet");
 };
 
+/** The saved WalletConnect v1 connections of a wallet, encrypted with its new password. */
+const reencryptConnections = async (
+  name: string,
+  oldPass: string,
+  newPass: string
+): Promise<{ id: string; data: string }[]> => {
+  const connections: { id: string; data: string }[] = [];
+  for (const { id, data } of await db.wc.where({ name }).toArray()) {
+    try {
+      const plain = await decryptWalletData(data, oldPass);
+      connections.push({ id, data: await encryptWalletData(plain, newPass) });
+    } catch (error) {
+      // Unreadable already before; it must not prevent the password change.
+      console.error("Failed to re-encrypt a WalletConnect v1 session", error);
+    }
+  }
+  return connections;
+};
+
 const mutations: MutationTree<WalletState> = {
   setTransaction(state, transaction: algosdk.indexerModels.Transaction) {
     state.transaction = transaction;
@@ -1928,7 +1947,16 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         return false;
       }
       walletRecord.data = await encryptWalletData(merged.data, passw2);
-      await db.wallets.update(walletRecord.id, walletRecord);
+      const { id, data } = walletRecord;
+      const connections = await reencryptConnections(name, passw1, passw2);
+      // Together, so the wallet and its connections never need different passwords.
+      await db.transaction("rw", db.wallets, db.wc, async () => {
+        await db.wallets.update(id, { data });
+        for (const connection of connections) {
+          // Does nothing for a connection that was ended meanwhile.
+          await db.wc.update(connection.id, { data: connection.data });
+        }
+      });
       // Stored, but the wallet was closed meanwhile: it must not be opened again (AW-2026-131).
       if (session !== currentWalletSession()) return true;
       commit("applyAccountMerge", merged);
