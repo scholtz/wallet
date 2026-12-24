@@ -306,4 +306,32 @@ test.describe("Node and input safety", () => {
     await expect(amount).toHaveValue(/^2[.,]5/);
     await expect(page.locator("#payTo")).toHaveValue(receiver);
   });
+
+  test("a payment scanned in the asset already chosen keeps its amount (AW-2026-137)", async ({
+    page,
+  }) => {
+    const assetId = 31566704;
+    await mockAccount(page, { assets: [{ assetId, amount: 50_000_000 }] });
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    await seedAssetCache(page, [{ assetId, name: "USDC" }]);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const scanned = algosdk.generateAccount().addr.toString();
+    await spaNavigate(page, `/accounts/pay/${address}`);
+    await page.getByText("Pay to other account", { exact: true }).click();
+    // Chosen in the list, which holds the id as a bigint.
+    await page.locator("#asset").click();
+    await page.getByRole("option", { name: /USDC/ }).click();
+    const amount = page.getByRole("spinbutton").first();
+    await expect(page.locator("#asset")).toContainText("USDC");
+    await page.waitForTimeout(1000);
+    await page.getByRole("button", { name: "Toggle camera", exact: true }).click();
+    await scanQr(page, `algorand://${scanned}?amount=2500000&asset=${assetId}`);
+
+    await expect(page.locator("#payTo")).toHaveValue(scanned);
+    await expect(amount).toHaveValue(/^2[.,]5/);
+    await page.waitForTimeout(1500);
+    await expect(amount).toHaveValue(/^2[.,]5/);
+    await expect(page.locator("#payTo")).toHaveValue(scanned);
+  });
 });

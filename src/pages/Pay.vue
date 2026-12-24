@@ -1056,10 +1056,12 @@ const parseToAccount = async (scannedLink?: string) => {
   // otherwise the asset id from the URL gets looked up against the network we're
   // leaving, not the one the link actually points at.
   if (parsed.asset) {
-    if (scannedLink && String(parsed.asset) !== String(state.asset)) {
-      scannedAsset = { baseAmount };
+    // Compared as text: the asset list holds bigints, a link holds text. Writing the same asset
+    // again would run the asset watcher, which resets the amount and re-reads the route's link.
+    if (String(parsed.asset) !== String(state.asset)) {
+      if (scannedLink) scannedAsset = { baseAmount };
+      state.asset = parsed.asset;
     }
-    state.asset = parsed.asset;
     state.forceAsset = true;
   }
 };
