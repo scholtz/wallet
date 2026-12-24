@@ -615,6 +615,7 @@
   },
   "settings": {
     "invalid_host": "Zadajte úplnú adresu uzla, napríklad https://node.example.com. Naďalej sa používa predchádzajúca.",
+    "network_without_nodes": "Pre túto sieť nie je známy žiadny verejný uzol. Naďalej sa používa predchádzajúca sieť. Vlastný uzol zadáte voľbou Custom.",
     "title": "Nastavenia",
     "server": "Server",
     "environment": "Prostredie",

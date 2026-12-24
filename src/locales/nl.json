@@ -615,6 +615,7 @@
   },
   "settings": {
     "invalid_host": "Voer het volledige adres van de node in, bijvoorbeeld https://node.example.com. Het vorige blijft in gebruik.",
+    "network_without_nodes": "Er is geen openbare node van dit netwerk bekend. Het vorige netwerk blijft in gebruik. Kies Custom om je eigen node in te voeren.",
     "title": "Instellingen",
     "server": "Server",
     "environment": "Omgeving",

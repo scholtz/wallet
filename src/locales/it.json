@@ -615,6 +615,7 @@
   },
   "settings": {
     "invalid_host": "Inserisci l'indirizzo completo del nodo, ad esempio https://node.example.com. Resta in uso il precedente.",
+    "network_without_nodes": "Non è noto alcun nodo pubblico di questa rete. Resta in uso la rete precedente. Scegli Custom per inserire il tuo nodo.",
     "title": "Impostazioni",
     "server": "Server",
     "environment": "Ambiente",

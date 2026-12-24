@@ -34,6 +34,12 @@ export interface AssetProfile {
   rules: AssetProfileRule[];
 }
 
+/**
+ * Outcome of `config/setEnv`. "superseded": another network was chosen while the nodes were looked
+ * up. "unavailable": no public node of the network is known, so nothing was changed.
+ */
+export type EnvSwitchResult = "applied" | "superseded" | "unavailable";
+
 /** Outcome of `config/switchEnvFromLink`. */
 export type LinkNetworkResult = "applied" | "refused" | "superseded";
 
@@ -467,6 +473,8 @@ const actions: ActionTree<ConfigState, RootState> = {
   ) {
     let tokenSymbol = state.tokenSymbol;
     const { env } = payload;
+    // The user's own nodes: a network switch still looking up its nodes must not replace them.
+    if (env === "custom") latestEnvSwitch++;
     if (env === "mainnet" || env === "mainnet-v1.0") {
       tokenSymbol = "Algo";
     } else if (env === "aramidmain" || env === "aramidmain-v1.0") {
@@ -520,7 +528,14 @@ const actions: ActionTree<ConfigState, RootState> = {
       commit("setHosts", { participation, participationToken: PUBLIC_NODE_TOKEN });
     }
   },
-  async setEnv({ dispatch, commit, state }, { env, onlyIfUnset }: EnvPayload) {
+  /** The user chose to enter their own nodes: a switch still looking up its nodes gives up. */
+  cancelEnvSwitch() {
+    latestEnvSwitch++;
+  },
+  async setEnv(
+    { dispatch, commit, state },
+    { env, onlyIfUnset }: EnvPayload,
+  ): Promise<EnvSwitchResult> {
     // The automatic first choice never counts as newer than a switch the user started.
     const thisSwitch = onlyIfUnset ? latestEnvSwitch : ++latestEnvSwitch;
     const previousEnv = state.env;
@@ -592,8 +607,8 @@ const actions: ActionTree<ConfigState, RootState> = {
 
     // The lists above are downloaded: a slower, older switch must not undo a newer one, and the
     // automatic first choice must not replace hosts the user entered meanwhile.
-    if (thisSwitch !== latestEnvSwitch) return;
-    if (onlyIfUnset && localStorage.getItem("algodHost") !== null) return;
+    if (thisSwitch !== latestEnvSwitch) return "superseded";
+    if (onlyIfUnset && localStorage.getItem("algodHost") !== null) return "superseded";
 
     // Hosts and tokens first: with the new network name but the old hosts a request could still
     // reach the previous node.
@@ -605,7 +620,9 @@ const actions: ActionTree<ConfigState, RootState> = {
       participationToken,
       indexerToken,
     });
-    if (hosts) commit("replaceHosts", hosts);
+    // Without a node of its own the network would be shown over the previous network's node.
+    if (!hosts) return "unavailable";
+    commit("replaceHosts", hosts);
     await dispatch("setHosts", { env: canonicalEnv, envName });
 
     // A signature (or a pending unsigned tx) produced while on one network
@@ -616,6 +633,7 @@ const actions: ActionTree<ConfigState, RootState> = {
     if (canonicalEnv !== previousEnv) {
       commit("signer/clearSignedCache", undefined, { root: true });
     }
+    return "applied";
   },
   /**
    * Applies the `network` of a payment link (AW-2026-102). Only a network the wallet knows (a
@@ -648,7 +666,9 @@ const actions: ActionTree<ConfigState, RootState> = {
     if (!canonicalEnv) return "refused";
     if (canonicalEnv === state.env) return "applied";
     if (!confirm(canonicalEnv)) return "refused";
-    await dispatch("setEnv", { env: canonicalEnv });
+    const result = (await dispatch("setEnv", { env: canonicalEnv })) as EnvSwitchResult;
+    // Possibly only a failed download of the node lists, so the link may be tried again.
+    if (result === "unavailable") throw new Error(`No public node is known for ${canonicalEnv}`);
     return state.env === canonicalEnv ? "applied" : "superseded";
   },
   async setNoRedirect({ commit }) {

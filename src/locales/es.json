@@ -615,6 +615,7 @@
   },
   "settings": {
     "invalid_host": "Introduce la dirección completa del nodo, por ejemplo https://node.example.com. Se sigue usando la anterior.",
+    "network_without_nodes": "No se conoce ningún nodo público de esta red. Se sigue usando la red anterior. Elige Custom para introducir tu propio nodo.",
     "title": "Configuraciones",
     "server": "Servidor",
     "environment": "Ambiente",

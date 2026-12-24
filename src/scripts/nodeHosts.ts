@@ -17,8 +17,8 @@ export interface NetworkHosts {
 }
 
 /**
- * `undefined` when the network defines no node at all (e.g. a custom one): the user's own hosts
- * and tokens then stay together, unchanged.
+ * `undefined` when no node of the network is known: it cannot be switched to, and the present
+ * hosts and tokens stay together, unchanged.
  */
 export function hostsForNetworkSwitch(next: NetworkHosts): Required<NetworkHosts> | undefined {
   if (!next.algod && !next.indexer) return undefined;

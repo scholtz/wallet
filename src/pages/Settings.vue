@@ -361,6 +361,7 @@ export default {
     return {
       env: "mainnet-v1.0",
       isInitializing: true,
+      restoringEnv: false,
       showDestroyDialog: false,
       destroyPassword: "",
       destroying: false,
@@ -436,8 +437,23 @@ export default {
   watch: {
     async env() {
       if (this.isInitializing) return;
-      if (this.env != "custom") {
-        await this.setEnv({ env: this.env });
+      if (this.restoringEnv) {
+        this.restoringEnv = false;
+        return;
+      }
+      if (this.env == "custom") {
+        await this.cancelEnvSwitch();
+        return;
+      }
+      const chosen = this.env;
+      const result = await this.setEnv({ env: chosen });
+      if (result === "unavailable") {
+        this.openError(this.$t("settings.network_without_nodes"));
+        // Shows the network in use again, without looking up its nodes: they may be the user's own.
+        if (this.env === chosen && chosen !== this.envConfig) {
+          this.restoringEnv = true;
+          this.env = this.envConfig;
+        }
       }
     },
     algodHostConfig() {
@@ -541,6 +557,7 @@ export default {
   methods: {
     ...mapActions({
       setEnv: "config/setEnv",
+      cancelEnvSwitch: "config/cancelEnvSwitch",
       setHosts: "config/setHosts",
       setLanguage: "config/setLanguage",
       setDev: "config/setDev",

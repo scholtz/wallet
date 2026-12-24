@@ -236,6 +236,75 @@ test.describe("Node and input safety", () => {
     expect(after.algod).toContain("testnet");
   });
 
+  test("own nodes entered while a network switch still loads are kept (AW-2026-134)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    let slow = false;
+    await page.route(/AlgorandPublicData\/algod\/testnet-v1\.0/, async (route) => {
+      if (slow) await new Promise((resolve) => setTimeout(resolve, 6000));
+      await route.fulfill({ json: [] }).catch(() => undefined);
+    });
+    await page.route("https://my-node.example/**", (route) => route.fulfill({ json: {} }));
+    await setupFreshWallet(page);
+    await spaNavigate(page, "/settings");
+    await expect(page.locator("#env2")).toContainText("Mainnet");
+    await page.waitForLoadState("networkidle");
+    slow = true;
+    const lookup = page.waitForResponse(/algod\/testnet-v1\.0/);
+    await page.locator("#env2").click();
+    await page.getByRole("option", { name: "Testnet" }).click();
+    await page.locator("#env2").click();
+    await page.getByRole("option", { name: "Custom" }).click();
+    await page.locator("#algodHost").fill("https://my-node.example");
+    await page.locator("#algodHost").blur();
+    await expect.poll(async () => (await config(page)).env).toBe("custom");
+    await lookup;
+    await page.waitForTimeout(3000);
+    await page.locator("#algodToken").fill("my-token");
+    await expect.poll(async () => (await config(page)).algodToken).toBe("my-token");
+    expect(await config(page)).toMatchObject({ env: "custom", algod: "https://my-node.example" });
+  });
+
+  test("a network without a known node is not shown over the previous one's node (AW-2026-134)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await page.route(/AlgorandPublicData\/genesis\/genesis-list\.json/, (route) =>
+      route.fulfill({
+        json: [
+          { network: "mainnet-v1.0", name: "Algorand Mainnet", CAIP10: "a" },
+          { network: "nonodes-v1.0", name: "No Nodes", CAIP10: "b" },
+        ],
+      }),
+    );
+    await page.route(/AlgorandPublicData\/.*nonodes-v1\.0/, (route) =>
+      route.fulfill({ json: [{ host: "https://paid.example", registrationRequired: true }] }),
+    );
+    await page.route("https://my-node.example/**", (route) => route.fulfill({ json: {} }));
+    await setupFreshWallet(page);
+    await dispatchStore(page, "config/setHosts", {
+      algod: "https://my-node.example",
+      algodToken: "my-token",
+    });
+    await spaNavigate(page, "/settings");
+    await expect(page.locator("#env2")).toContainText("Algorand Mainnet");
+    await page.waitForLoadState("networkidle");
+    await page.locator("#env2").click();
+    await page.getByRole("option", { name: "No Nodes" }).click();
+    await expect(page.locator(".p-toast-message").first()).toContainText("No public node");
+    await expect(page.locator("#env2")).toContainText("Algorand Mainnet");
+    expect(await config(page)).toMatchObject({
+      env: "mainnet-v1.0",
+      algod: "https://my-node.example",
+      algodToken: "my-token",
+    });
+    // The next choice works as usual.
+    await page.locator("#env2").click();
+    await page.getByRole("option", { name: "Custom" }).click();
+    await expect(page.locator("#algodToken")).toBeEnabled();
+  });
+
   test("a link is not applied when the user picked another network meanwhile", async ({ page }) => {
     await mockAccount(page);
     await page.route(/AlgorandPublicData\/.*testnet-v1\.0/, async (route) => {

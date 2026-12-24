@@ -615,6 +615,7 @@
   },
   "settings": {
     "invalid_host": "Düğümün tam adresini girin, örneğin https://node.example.com. Önceki adres kullanılmaya devam ediyor.",
+    "network_without_nodes": "Bu ağın bilinen bir genel düğümü yok. Önceki ağ kullanılmaya devam ediyor. Kendi düğümünüzü girmek için Custom seçeneğini seçin.",
     "title": "Ayarlar",
     "server": "Sunucu",
     "environment": "Çevre",

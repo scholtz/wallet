@@ -615,6 +615,7 @@
   },
   "settings": {
     "invalid_host": "Enter the full address of the node, for example https://node.example.com. The previous one stays in use.",
+    "network_without_nodes": "No public node of this network is known. The previous network stays in use. Choose Custom to enter your own node.",
     "title": "Settings",
     "server": "Server",
     "environment": "Environment",

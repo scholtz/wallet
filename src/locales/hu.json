@@ -615,6 +615,7 @@
   },
   "settings": {
     "invalid_host": "Adja meg a csomópont teljes címét, például https://node.example.com. Az előző marad használatban.",
+    "network_without_nodes": "Ehhez a hálózathoz nem ismert nyilvános csomópont. Az előző hálózat marad használatban. Saját csomópont megadásához válassza a Custom lehetőséget.",
     "title": "Beállítások",
     "server": "Szerver",
     "environment": "környezet",
