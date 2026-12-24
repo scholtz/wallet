@@ -48,6 +48,19 @@ const refuseToSend = async (): Promise<never> => {
   throw new Error("The wallet of this WalletConnect client is closed");
 };
 
+/**
+ * The library keeps its core on `globalThis` and hands that same object to every later
+ * `new Core()`. A closed core must not be found there, or WalletConnect would stay dead (and bound
+ * to the detached storage) for the wallet opened next in this tab.
+ */
+const forgetGlobalCore = (core: WalletConnectCoreLike): void => {
+  for (const [key, value] of Object.entries(globalThis)) {
+    if (!key.startsWith("_walletConnectCore_") || value !== core) continue;
+    Reflect.deleteProperty(globalThis, key);
+    Reflect.deleteProperty(globalThis, `${key}_count`);
+  }
+};
+
 /** Tracks every client a store module creates, so that all of them can be closed on logout. */
 export function createWalletConnectSessions() {
   const closers = new Set<() => void>();
@@ -59,6 +72,7 @@ export function createWalletConnectSessions() {
         if (closed) return;
         closed = true;
         bestEffort(() => store.detach());
+        bestEffort(() => forgetGlobalCore(core));
         callbacks.forEach(bestEffort);
         bestEffort(() => core.heartbeat.stop());
         bestEffort(() => {

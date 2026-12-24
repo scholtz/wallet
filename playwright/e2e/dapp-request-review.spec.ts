@@ -175,6 +175,66 @@ test.describe("Review before signing", () => {
     await expect(page.locator(".detail-table")).toHaveCount(0);
   });
 
+  test("asset, freeze and key registration requests say what they do in the row (AW-2026-126)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const newManager = algosdk.generateAccount().addr.toString();
+    await page.evaluate(
+      ([sender, senderKey, manager, managerKey]) => {
+        const host = document.querySelector("#app") as StoreHost | null;
+        const store = host?.__vue_app__?.config.globalProperties.$store;
+        if (!store) throw new Error("no store");
+        store.commit("wc/setWeb3wallet", { getActiveSessions: () => ({}) });
+        // Shaped like algosdk's Transaction: the table only reads these fields.
+        const address = (text: string, key: string) => ({
+          publicKey: Uint8Array.from(key.split(","), Number),
+          toString: () => text,
+        });
+        const from = address(sender, senderKey);
+        const empty = { total: 0n, decimals: 0, defaultFrozen: false };
+        const txns = [
+          { type: "acfg", sender: from, assetConfig: { ...empty, assetIndex: 4242n, manager: address(manager, managerKey) } },
+          { type: "acfg", sender: from, assetConfig: { ...empty, assetIndex: 4343n } },
+          { type: "keyreg", sender: from, keyreg: { nonParticipation: true } },
+        ];
+        store.commit("wc/addRequest", {
+          request: {
+            id: 1,
+            method: "algo_signTxn",
+            ver: "2",
+            topic: "topic-1",
+            fee: 1000,
+            transactions: txns.map((txn, index) => ({
+              index, type: txn.type, from: sender, fee: 1000, asset: "", amount: 0, txn, txnB64: "",
+            })),
+          },
+        });
+      },
+      [
+        address,
+        algosdk.decodeAddress(address).publicKey.join(","),
+        newManager,
+        algosdk.decodeAddress(newManager).publicKey.join(","),
+      ],
+    );
+    await spaNavigate(page, `/account/connect/${address}`);
+    await page.getByRole("tab", { name: /WalletConnect.*2|v2/i }).click();
+
+    const lines = page.getByTestId("direct-tx-line");
+    await expect(lines).toHaveCount(3);
+    await expect(lines.nth(0)).toContainText("Changes the control addresses of asset 4242");
+    await expect(lines.nth(0).getByTestId("direct-tx-role-manager")).toContainText(
+      shortAddress(newManager),
+    );
+    await expect(lines.nth(1)).toContainText("Permanently destroys asset 4343");
+    await expect(lines.nth(2)).toContainText("permanently non-participating");
+    await expect(page.locator(".detail-table")).toHaveCount(0);
+  });
+
   test("sign-data requests open by themselves and are signed one by one (AW-2026-126)", async ({
     page,
   }) => {

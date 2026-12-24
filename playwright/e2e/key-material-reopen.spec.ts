@@ -20,7 +20,9 @@ interface StoreHost extends Element {
         $store: {
           state: {
             wallet: { isOpen: boolean; privateAccounts: { addr: string; sk?: object }[] };
+            direct: { sessions: object[] };
           };
+          subscribe: (listener: (mutation: { type: string }) => void) => void;
           dispatch: (type: string, payload?: object) => Promise<object | boolean | undefined>;
         };
       };
@@ -268,5 +270,75 @@ test.describe("Keys of a reopened wallet", () => {
     await openExport(other, address);
     await other.getByRole("button", { name: "Algorand mnemonic", exact: true }).click();
     await expect(other.locator("code")).toHaveText(algosdk.secretKeyToMnemonic(account.sk));
+  });
+
+  test("passwords and the backup on the settings page do not outlive the wallet (AW-2026-137)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    await dispatchStore(page, "config/setNoRedirect");
+    await spaNavigate(page, "/settings");
+    await page.locator('input[type="password"]').first().fill("half typed password");
+    await page.getByRole("button", { name: "Create backup" }).click();
+    await expect(page.locator('a[download$=".dat"]')).toBeVisible();
+
+    await lockAndUnlock(page);
+    await expect(page).not.toHaveURL(/\/settings/);
+    await spaNavigate(page, "/settings");
+    await expect(page.getByRole("button", { name: "Create backup" })).toBeVisible();
+    await expect(page.locator('a[download$=".dat"]')).toHaveCount(0);
+    await expect(page.locator('input[type="password"]').first()).toHaveValue("");
+  });
+
+  test("WalletConnect works again after the wallet was locked (AW-2026-132)", async ({ page }) => {
+    let sockets = 0;
+    // Accepts the connection and never answers: no relay is reached.
+    await page.routeWebSocket(/relay\.walletconnect/, () => {
+      sockets++;
+    });
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    await dispatchStore(page, "wc/init");
+    await lockAndUnlock(page);
+    await dispatchStore(page, "wc/init");
+    const before = sockets;
+    const uri = `wc:${"a".repeat(64)}@2?relay-protocol=irn&symKey=${"b".repeat(64)}`;
+    // Not awaited: pairing waits for the relay's answer.
+    await page.evaluate((link) => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      void host?.__vue_app__?.config.globalProperties.$store.dispatch("wc/connectUri", { uri: link });
+    }, uri);
+    await expect.poll(() => sockets, { timeout: 20000 }).toBeGreaterThan(before);
+  });
+
+  test("the connected sites of a closed wallet are not loaded late (AW-2026-131)", async ({ page }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const loaded = await page.evaluate(async (addr) => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      if (!store) throw new Error("no store");
+      const site = {
+        origin: "https://dapp.example.com",
+        addresses: [addr],
+        genesisHash: "wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8",
+        createdAt: 1,
+        lastUsedAt: 1,
+      };
+      await store.dispatch("direct/updateSessions", () => [site]);
+      await store.dispatch("direct/loadSavedSessions");
+      const open = store.state.direct.sessions.length;
+      let lateCommits = 0;
+      store.subscribe((mutation) => {
+        if (mutation.type === "direct/setSessions") lateCommits++;
+      });
+      const late = store.dispatch("direct/loadSavedSessions").catch(() => undefined);
+      await store.dispatch("wallet/logout");
+      await late;
+      return { open, lateCommits, sessions: store.state.direct.sessions.length };
+    }, address);
+    expect(loaded).toEqual({ open: 1, lateCommits: 0, sessions: 0 });
   });
 });

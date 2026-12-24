@@ -34,6 +34,9 @@ export interface AssetProfile {
   rules: AssetProfileRule[];
 }
 
+/** Outcome of `config/switchEnvFromLink`. */
+export type LinkNetworkResult = "applied" | "refused" | "superseded";
+
 export interface ConfigState {
   debug: boolean;
   LOGO: string;
@@ -618,17 +621,18 @@ const actions: ActionTree<ConfigState, RootState> = {
    * Applies the `network` of a payment link (AW-2026-102). Only a network the wallet knows (a
    * built-in preset or an entry of the genesis list) is accepted - any other value would keep the
    * previous network's hosts while relabelling the environment, which silently disables every
-   * genesis cross-check - and a switch needs the user's explicit confirmation. Resolves to true
-   * when the wallet is on the requested network afterwards.
+   * genesis cross-check - and a switch needs the user's explicit confirmation. "superseded": the
+   * user confirmed, but picked another network while the nodes were looked up; the link's asset and
+   * amount must not be applied there, but the link was not refused either.
    */
   async switchEnvFromLink(
     { dispatch, state },
     { env, confirm }: { env: string; confirm: (canonicalEnv: string) => boolean },
-  ): Promise<boolean> {
+  ): Promise<LinkNetworkResult> {
     const preset = findPreset(env);
     let canonicalEnv = preset?.env;
     // Already on the link's network: nothing to switch, nothing to look up.
-    if (env === state.env || canonicalEnv === state.env) return true;
+    if (env === state.env || canonicalEnv === state.env) return "applied";
     if (!canonicalEnv) {
       try {
         const genesisList = (await dispatch("publicData/getGenesisList", undefined, {
@@ -641,13 +645,11 @@ const actions: ActionTree<ConfigState, RootState> = {
         throw err;
       }
     }
-    if (!canonicalEnv) return false;
-    if (canonicalEnv === state.env) return true;
-    if (!confirm(canonicalEnv)) return false;
+    if (!canonicalEnv) return "refused";
+    if (canonicalEnv === state.env) return "applied";
+    if (!confirm(canonicalEnv)) return "refused";
     await dispatch("setEnv", { env: canonicalEnv });
-    // The user may have picked another network while the nodes were looked up: the link's asset and
-    // amount would then be applied there.
-    return state.env === canonicalEnv;
+    return state.env === canonicalEnv ? "applied" : "superseded";
   },
   async setNoRedirect({ commit }) {
     commit("setNoRedirect");

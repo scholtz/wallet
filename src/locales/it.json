@@ -609,6 +609,7 @@
     "uri_fee_ignored": "La commissione del link di pagamento è stata ignorata perché non valida, inferiore a 0,001 ALGO o superiore a 0,1 ALGO.",
     "link_network_switch": "Il link di pagamento vuole passare il portafoglio alla rete {network}. Cambiare rete?",
     "link_network_refused": "Il link di pagamento richiede la rete {network}, che questo portafoglio non conosce o che non hai confermato, quindi il link non è stato applicato.",
+    "link_network_superseded": "La rete è stata cambiata durante l'apertura del link di pagamento per {network}, quindi il link non è stato applicato. Aprilo di nuovo per usarlo.",
     "application_id": "ID applicazione",
     "application_create": "creazione"
   },

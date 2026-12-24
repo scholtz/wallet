@@ -341,10 +341,15 @@ import { mapActions } from "vuex";
 import MainLayout from "../layouts/Main.vue";
 import { getWalletBrandName } from "@/scripts/branding";
 import { PUBLIC_NODE_TOKEN } from "@/scripts/nodeHosts";
+import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 
 export default {
   components: {
     MainLayout,
+  },
+  setup() {
+    // Passwords, and a backup that would be offered as the one of the wallet opened next.
+    useLeaveOnLock();
   },
   data() {
     return {

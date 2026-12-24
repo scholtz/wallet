@@ -1004,12 +1004,8 @@ const makeAssets = async () => {
     }
   }
 
-  const toAccountParam = toSingleParam(
-    route.params.toAccount as string | string[] | undefined,
-  );
-  if (toAccountParam) {
-    await parseToAccount(toAccountParam);
-  }
+  // The link of the page itself, if there is one.
+  await parseToAccount();
 };
 
 const applyLinkNetwork = useLinkNetwork(openError);
@@ -1032,14 +1028,15 @@ const payToEdited = (value?: string) => {
 /** Set by a scanned payment link that selects another asset, until that asset is loaded. */
 let scannedAsset: { baseAmount?: string } | undefined;
 
-const parseToAccount = async (encodedValue?: string) => {
+/** Applies a payment link: the just scanned one, or without an argument the one of the route. */
+const parseToAccount = async (scannedLink?: string) => {
   const encoded =
-    encodedValue ??
+    scannedLink ??
     toSingleParam(route.params.toAccount as string | string[] | undefined);
   if (!encoded) return;
   const parsed = aprotocol.parseAlgorandProtocolParameters(encoded);
   if (!parsed) return;
-  if (parsed.network && !(await applyLinkNetwork(parsed.network, encoded))) return;
+  if (parsed.network && !(await applyLinkNetwork(parsed.network, encoded, !!scannedLink))) return;
   state.payTo = (parsed.payTo || "").replace(/[^\w\s]/gi, "");
   markPayToOutside();
   const baseAmount = /^[0-9]+$/.test(String(parsed.payamountbase))
@@ -1059,7 +1056,7 @@ const parseToAccount = async (encodedValue?: string) => {
   // otherwise the asset id from the URL gets looked up against the network we're
   // leaving, not the one the link actually points at.
   if (parsed.asset) {
-    if (encodedValue && String(parsed.asset) !== String(state.asset)) {
+    if (scannedLink && String(parsed.asset) !== String(state.asset)) {
       scannedAsset = { baseAmount };
     }
     state.asset = parsed.asset;

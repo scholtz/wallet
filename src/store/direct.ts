@@ -246,6 +246,7 @@ const actions: ActionTree<DirectState, RootState> = {
    * announces `ready` to the opener; nothing is listened for anywhere else in the app.
    */
   async startPopup({ commit, dispatch }) {
+    const session = currentWalletSession();
     try {
       await dispatch("loadSavedSessions");
     } catch (error) {
@@ -254,6 +255,8 @@ const actions: ActionTree<DirectState, RootState> = {
       commit("setPopup", { status: "expired" });
       return;
     }
+    // Locked while loading: the page starts the popup again after the next unlock.
+    if (session !== currentWalletSession()) return;
     const started = directChannel.start({
       onRequest: (request, dappOrigin) => {
         void dispatch("handleRequest", { request, dappOrigin });
@@ -822,6 +825,7 @@ const actions: ActionTree<DirectState, RootState> = {
 
   /** Hydrate site grants from the encrypted wallet blob (no network, no popups). */
   async loadSavedSessions({ commit, dispatch, rootState }) {
+    const session = currentWalletSession();
     const stored = parseStoredDirectSessions(
       await dispatch(
         "wallet/wcGetItemFresh",
@@ -829,6 +833,8 @@ const actions: ActionTree<DirectState, RootState> = {
         { root: true },
       ),
     );
+    // The sites of a wallet closed meanwhile do not belong into the memory of the next one.
+    if (session !== currentWalletSession()) return;
     commit(
       "setSessions",
       pruneDirectSessions(

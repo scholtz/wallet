@@ -68,6 +68,26 @@
                 <span v-if="txSummaryAmount(tx)" class="direct-tx-amount">
                   {{ txSummaryAmount(tx) }}
                 </span>
+                <span
+                  v-if="specialSummary(tx)"
+                  class="direct-tx-special"
+                  data-testid="direct-tx-special"
+                >
+                  {{ specialText(tx) }}
+                </span>
+                <!-- New control addresses: who gets power over the asset is the point of it. -->
+                <template v-if="assetConfigOf(tx)?.kind === 'reconfigure'">
+                  <span
+                    v-for="role in assetRoles(tx)"
+                    :key="role.key"
+                    class="direct-tx-flag"
+                    :data-testid="'direct-tx-role-' + role.key"
+                  >
+                    <Badge severity="danger" :value="role.label" />
+                    <AlgorandAddress v-if="role.address" :address="role.address" />
+                    <span v-else>{{ $t("connect.asset_role_removed") }}</span>
+                  </span>
+                </template>
                 <template v-if="txSummaryTo(tx)">
                   <i class="pi pi-arrow-right direct-tx-arrow" aria-hidden="true" />
                   <AlgorandAddress :address="txSummaryTo(tx)" />
@@ -1805,5 +1825,8 @@ watch(
 }
 .detail-scroll .detail-table {
   width: 100%;
+}
+.direct-tx-special {
+  overflow-wrap: anywhere;
 }
 </style>

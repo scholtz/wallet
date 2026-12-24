@@ -1,5 +1,6 @@
 // AW-2026-132: a WalletConnect client of a closed wallet stays closed and writes nothing.
 import { test, expect } from "@playwright/test";
+import { Core } from "@walletconnect/core";
 import { createWalletConnectSessions } from "../../src/shared/wcLifecycle";
 import { WCKeyValueStore } from "../../src/shared/WCKeyValueStore";
 
@@ -70,6 +71,26 @@ test("a listener registered after closing runs at once", () => {
   let ran = false;
   session.onClose(() => (ran = true));
   expect(ran).toBe(true);
+});
+
+test("the wallet opened next gets a new core from the real library, not the closed one", () => {
+  const newStore = () => new WCKeyValueStore(async () => undefined);
+  const sessions = createWalletConnectSessions();
+  const firstStore = newStore();
+  const first = new Core({ projectId: "test", storage: firstStore });
+  // The library shares one core per page; both store modules of one wallet session get it.
+  const shared = new Core({ projectId: "test", storage: newStore() });
+  expect(shared).toBe(first);
+  sessions.open(first, firstStore);
+  sessions.closeAll();
+
+  const nextStore = newStore();
+  const next = new Core({ projectId: "test", storage: nextStore });
+  expect(next).not.toBe(first);
+  expect(next.storage).toBe(nextStore);
+  expect(next.relayer).not.toBe(first.relayer);
+  sessions.open(next, nextStore);
+  sessions.closeAll();
 });
 
 test("a detached store neither reads nor writes the wallet opened next", async () => {

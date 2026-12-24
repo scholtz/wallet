@@ -218,7 +218,38 @@ test.describe("Node and input safety", () => {
       return { link: await link, env: store.state.config.env };
     });
     await expect.poll(async () => (await config(page)).env).toBe("voimain-v1.0");
-    expect(applied.link).toBe(false);
+    // Not "refused": the same link can be opened again.
+    expect(applied.link).toBe("superseded");
+  });
+
+  test("a payment link overtaken by another network choice says so and can be opened again", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    let slow = true;
+    await page.route(/AlgorandPublicData\/.*testnet-v1\.0/, async (route) => {
+      if (slow) await new Promise((resolve) => setTimeout(resolve, 3000));
+      await route.fulfill({ json: [] }).catch(() => undefined);
+    });
+    await setupFreshWallet(page);
+    let dialogs = 0;
+    page.on("dialog", (dialog) => {
+      dialogs++;
+      void dialog.accept();
+    });
+    const receiver = algosdk.generateAccount().addr.toString();
+    const link = `/pay/${encodeURIComponent(`algorand://${receiver}?amount=1&network=testnet-v1.0`)}`;
+    await spaNavigate(page, link);
+    await expect.poll(() => dialogs).toBe(1);
+    await dispatchStore(page, "config/setEnv", { env: "voimain-v1.0" });
+    await expect(page.getByText(/network was changed while the payment link/).first()).toBeVisible();
+    expect((await config(page)).env).toBe("voimain-v1.0");
+
+    slow = false;
+    await spaNavigate(page, "/settings");
+    await spaNavigate(page, link);
+    await expect.poll(async () => (await config(page)).env).toBe("testnet-v1.0");
+    expect(dialogs).toBe(2);
   });
 
   test("an unreachable indexer does not stop payments (AW-2026-135)", async ({ page }) => {

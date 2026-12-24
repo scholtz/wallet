@@ -609,6 +609,7 @@
     "uri_fee_ignored": "Poplatok z platobného odkazu bol ignorovaný, pretože je neplatný, nižší ako 0,001 ALGO alebo vyšší ako 0,1 ALGO.",
     "link_network_switch": "Platobný odkaz chce prepnúť peňaženku na sieť {network}. Prepnúť sieť?",
     "link_network_refused": "Platobný odkaz požaduje sieť {network}, ktorú táto peňaženka nepozná alebo ste ju nepotvrdili, preto nebol odkaz použitý.",
+    "link_network_superseded": "Sieť bola zmenená počas otvárania platobného odkazu pre sieť {network}, preto nebol odkaz použitý. Ak ho chcete použiť, otvorte ho znova.",
     "application_id": "ID aplikácie",
     "application_create": "vytvorenie"
   },
