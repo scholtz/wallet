@@ -12,7 +12,7 @@
     <!-- The application is looked up on the selected network: for a transaction of another one that
          would describe an unrelated contract with the same id. -->
     <Arc56CallDetails
-      v-if="genesisOk"
+      v-if="!otherNetwork"
       :app-index="BigInt(txn.applicationCall?.appIndex ?? 0)"
       :txn="txn"
       :current-index="currentIndex"
@@ -72,7 +72,7 @@ import AlgorandAddress from "./AlgorandAddress.vue";
 import Arc56CallDetails from "./Arc56CallDetails.vue";
 import DirectAppCard from "./DirectAppCard.vue";
 import { useStore } from "@/store";
-import { checkTxGenesis } from "@/scripts/dappRequestChecks";
+import { checkTxGenesis, isBlockingGenesisCheck } from "@/scripts/dappRequestChecks";
 import { describeApplicationCall, isLifecycle } from "@/scripts/direct/appCall";
 import { describeAppContents } from "@/scripts/txReview";
 
@@ -88,10 +88,13 @@ const store = useStore();
 
 const contents = computed(() => describeAppContents(props.txn, algosdk.encodeAddress));
 const review = computed(() => describeApplicationCall(props.txn));
-const genesisOk = computed(() => checkTxGenesis(props.txn, store.state.config.env) === "ok");
+const genesisCheck = computed(() => checkTxGenesis(props.txn, store.state.config.env));
+// A missing or different network name alone is a warning: such a transaction can be signed here, so
+// its details must be shown.
+const otherNetwork = computed(() => isBlockingGenesisCheck(genesisCheck.value));
 // A program can only be compared with the deployed one on the network the wallet's node serves;
 // a hand-configured node can serve any chain.
 const compareDeployed = computed(
-  () => store.state.config.env !== "custom" && genesisOk.value,
+  () => store.state.config.env !== "custom" && genesisCheck.value === "ok",
 );
 </script>

@@ -533,6 +533,8 @@ test.describe("Review before signing", () => {
     const name = page.getByText(/N{100}/).first();
     await expect(name).toBeVisible();
     expect((await name.innerText()).trim().length).toBeLessThanOrEqual(512);
+    // The declared address is there to be read, but not as a link.
+    await expect(page.getByTestId("peer-address")).toHaveText("http://plain.example");
     await expect(page.locator('[href^="http://plain.example"], [src^="http://plain.example"]')).toHaveCount(0);
   });
 
@@ -623,6 +625,21 @@ test.describe("Review before signing", () => {
     await expect(page.getByText("Known token")).toBeVisible();
     await expect(verified).toBeVisible();
     await expect(page.getByTestId("arc56-unverified-node")).toHaveCount(0);
+
+    // Without a network name the transaction can still be signed, so it is still described.
+    const unnamed = algosdk.encodeUnsignedTransaction(
+      algosdk.makeApplicationCallTxnFromObject({
+        sender: account,
+        appIndex: 77,
+        onComplete: algosdk.OnApplicationComplete.NoOpOC,
+        appArgs: arc200Transfer(account, receiver, 6n).applicationCall?.appArgs.slice(),
+        suggestedParams: { ...suggestedParams, genesisID: undefined },
+      }),
+    );
+    await spaNavigate(page, `/account/${account}`);
+    await expect(page.locator("h1")).toContainText("Account overview");
+    await spaNavigate(page, `/sign/${account}/${Buffer.from(unnamed).toString("base64url")}`);
+    await expect(page.getByText("Known token")).toBeVisible();
 
     await spaNavigate(page, `/account/${account}`);
     await expect(page.locator("h1")).toContainText("Account overview");

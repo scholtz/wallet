@@ -1,7 +1,7 @@
 // Checks on what a node says and what a node is given (AW-2026-134, AW-2026-135).
 import { test, expect } from "@playwright/test";
 import { checkSuggestedRounds } from "../../src/scripts/nodeRounds";
-import { PUBLIC_NODE_TOKEN, hostsForNetworkSwitch, tokenForHost } from "../../src/scripts/nodeHosts";
+import { PUBLIC_NODE_TOKEN, hostsForNetworkSwitch, isNodeHost, tokenForHost } from "../../src/scripts/nodeHosts";
 
 test.describe("checkSuggestedRounds (AW-2026-135)", () => {
   test("accepts the usual window, with and without an indexer round", () => {
@@ -64,6 +64,14 @@ test.describe("tokenForHost (AW-2026-134)", () => {
     expect(change("https://mine.example", "http://mine.example")).toBe(PUBLIC_NODE_TOKEN);
     expect(change("https://mine.example", "https://mine.example:8443")).toBe(PUBLIC_NODE_TOKEN);
     expect(change("", "")).toBe(PUBLIC_NODE_TOKEN);
+  });
+  test("only a complete http(s) address counts as a host", () => {
+    expect(isNodeHost("https://mine.example/algod")).toBe(true);
+    expect(isNodeHost("http://localhost:4001")).toBe(true);
+    for (const host of ["", "https://", "mine.example", "localhost:4001", "ftp://mine.example"]) {
+      expect(isNodeHost(host), host).toBe(false);
+    }
+    expect(change("mine:1", "other:2")).toBe(PUBLIC_NODE_TOKEN);
   });
   test("a corrected path on the same server keeps it", () => {
     expect(change("https://mine.example", "https://mine.example/algod")).toBe("secret");

@@ -614,6 +614,7 @@
     "application_create": "vytvoření"
   },
   "settings": {
+    "invalid_host": "Zadejte úplnou adresu uzlu, například https://node.example.com. Nadále se používá předchozí.",
     "title": "Nastavení",
     "server": "Server",
     "environment": "Prostředí",

@@ -614,6 +614,7 @@
     "application_create": "oluştur"
   },
   "settings": {
+    "invalid_host": "Düğümün tam adresini girin, örneğin https://node.example.com. Önceki adres kullanılmaya devam ediyor.",
     "title": "Ayarlar",
     "server": "Sunucu",
     "environment": "Çevre",

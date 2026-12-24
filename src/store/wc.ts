@@ -10,7 +10,7 @@ import { requestTxIds } from "../scripts/requestSignatures";
 import WCKeyValueStore from "../shared/WCKeyValueStore";
 import { createWalletConnectSessions } from "../shared/wcLifecycle";
 import { currentWalletSession } from "../scripts/walletSession";
-import { sanitizePeerMetadata } from "../scripts/liquid/guards";
+import { sanitizeWalletConnectPeer } from "../scripts/liquid/guards";
 import type { RootState } from "./index";
 import type { GenesisNetwork } from "./publicData";
 import { bytesToBase64, type Arc60StdSigData } from "../scripts/encoding/arc60";
@@ -229,14 +229,14 @@ const mutations: MutationTree<WcState> = {
     currentState,
     sessionProposal: WalletKitTypes.EventArguments["session_proposal"]
   ) {
-    // Shown to the user as they are: capped, and only https links (as on the other transports).
+    // Shown to the user as they are: capped (as on the other transports).
     const { params } = sessionProposal;
     const { proposer } = params;
     currentState.sessionProposals.push({
       ...sessionProposal,
       params: {
         ...params,
-        proposer: { ...proposer, metadata: sanitizePeerMetadata(proposer.metadata) },
+        proposer: { ...proposer, metadata: sanitizeWalletConnectPeer(proposer.metadata) },
       },
     });
   },
@@ -619,7 +619,7 @@ const actions: ActionTree<WcState, RootState> = {
       (session: SessionTypes.Struct) => ({
         topic: session.topic,
         peer: session.peer?.metadata
-          ? sanitizePeerMetadata({
+          ? sanitizeWalletConnectPeer({
               icons: session.peer.metadata.icons,
               url: session.peer.metadata.url,
               description: session.peer.metadata.description,

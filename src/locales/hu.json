@@ -614,6 +614,7 @@
     "application_create": "létrehozás"
   },
   "settings": {
+    "invalid_host": "Adja meg a csomópont teljes címét, például https://node.example.com. Az előző marad használatban.",
     "title": "Beállítások",
     "server": "Szerver",
     "environment": "környezet",

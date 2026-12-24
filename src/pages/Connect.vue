@@ -124,11 +124,16 @@
                               target="_blank"
                               rel="noopener noreferrer"
                               class="m-1"
-                              :href="normalizeUrl(slotProps.data.peer.url)"
+                              :href="peerLink(slotProps.data.peer.url)"
                               :title="slotProps.data.peer.description"
                             >
                               {{ slotProps.data.peer.name }}
                             </a>
+                            <small
+                              class="block text-color-secondary break-all"
+                              data-testid="peer-address"
+                              >{{ slotProps.data.peer.url }}</small
+                            >
                           </div>
                         </template>
                       </Column>
@@ -216,7 +221,7 @@
                               rel="noopener noreferrer"
                               class="m-1"
                               :href="
-                                normalizeUrl(
+                                peerLink(
                                   slotProps.data.params.proposer.metadata.url,
                                 )
                               "
@@ -235,6 +240,11 @@
                             <div v-else>
                               {{ slotProps.data.params.proposer.metadata.name }}
                             </div>
+                            <small
+                              class="block text-color-secondary break-all"
+                              data-testid="peer-address"
+                              >{{ slotProps.data.params.proposer.metadata.url }}</small
+                            >
                           </div>
                         </template>
                       </Column>
@@ -388,11 +398,16 @@
                               target="_blank"
                               rel="noopener noreferrer"
                               class="m-1"
-                              :href="normalizeUrl(slotProps.data.peer.url)"
+                              :href="peerLink(slotProps.data.peer.url)"
                               :title="slotProps.data.peer.description"
                             >
                               {{ slotProps.data.peer.name }}
                             </a>
+                            <small
+                              class="block text-color-secondary break-all"
+                              data-testid="peer-address"
+                              >{{ slotProps.data.peer.url }}</small
+                            >
                           </div>
                         </template>
                       </Column>
@@ -539,7 +554,7 @@
                               target="_blank"
                               rel="noopener noreferrer"
                               class="m-1"
-                              :href="normalizeUrl(slotProps.data.peer.url)"
+                              :href="peerLink(slotProps.data.peer.url)"
                               :title="slotProps.data.peer.description"
                             >
                               {{
@@ -648,6 +663,7 @@
 
 <script lang="ts" setup>
 import type { WalletKitTypes } from "@reown/walletkit";
+import { peerLink } from "@/scripts/liquid/guards";
 import { QrcodeStream } from "qrcode-reader-vue3";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -773,13 +789,6 @@ const accountAddress = computed(() =>
 
 const prolong = async () => {
   await store.dispatch("wallet/prolong");
-};
-
-const normalizeUrl = (url?: string): string | undefined => {
-  if (!url) return undefined;
-  if (url.startsWith("http")) return url;
-  if (url.startsWith("//")) return url;
-  return `https://${url}`;
 };
 
 type VerificationStatus = "valid" | "invalid" | "scam" | "unknown";

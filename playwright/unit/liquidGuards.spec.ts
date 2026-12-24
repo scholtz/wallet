@@ -15,7 +15,9 @@ import {
   assertLiquidServiceOrigin,
   countPending,
   findUnauthorizedSenders,
+  peerLink,
   sanitizePeerMetadata,
+  sanitizeWalletConnectPeer,
 } from "../../src/scripts/liquid/guards";
 import { LiquidErrorCode } from "../../src/scripts/liquid/protocol";
 
@@ -413,5 +415,25 @@ test.describe("assertLiquidChallenge multisig delegation", () => {
     expect(() =>
       assertLiquidChallenge(new Uint8Array(LIQUID_CHALLENGE_MAX_BYTES + 1).fill(9)),
     ).toThrow(/valid-length/);
+  });
+});
+
+test.describe("WalletConnect peers", () => {
+  test("the declared address stays visible, capped, whatever its form", () => {
+    const of = (url: string) =>
+      sanitizeWalletConnectPeer({ name: "Known name", description: "", url, icons: ["http://x/i.png"] });
+    expect(of("evil.example").url).toBe("evil.example");
+    expect(of("http://localhost:3000").url).toBe("http://localhost:3000");
+    expect(of("x".repeat(2000)).url).toHaveLength(512);
+    expect(of("evil.example").icons).toEqual([]);
+  });
+  test("only https becomes a link", () => {
+    expect(peerLink("https://dapp.example/a")).toBe("https://dapp.example/a");
+    expect(peerLink("dapp.example")).toBe("https://dapp.example");
+    expect(peerLink("//dapp.example")).toBe("https://dapp.example");
+    expect(peerLink("dapp.example:8443")).toBe("https://dapp.example:8443");
+    for (const url of ["", undefined, "http://dapp.example", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html,x", "httpx://a", "not a host"]) {
+      expect(peerLink(url), String(url)).toBeUndefined();
+    }
   });
 });

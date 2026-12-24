@@ -614,6 +614,7 @@
     "application_create": "creazione"
   },
   "settings": {
+    "invalid_host": "Inserisci l'indirizzo completo del nodo, ad esempio https://node.example.com. Resta in uso il precedente.",
     "title": "Impostazioni",
     "server": "Server",
     "environment": "Ambiente",

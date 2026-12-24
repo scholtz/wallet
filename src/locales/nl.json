@@ -614,6 +614,7 @@
     "application_create": "aanmaken"
   },
   "settings": {
+    "invalid_host": "Voer het volledige adres van de node in, bijvoorbeeld https://node.example.com. Het vorige blijft in gebruik.",
     "title": "Instellingen",
     "server": "Server",
     "environment": "Omgeving",

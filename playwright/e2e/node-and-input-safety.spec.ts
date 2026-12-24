@@ -134,7 +134,19 @@ test.describe("Node and input safety", () => {
     });
     await spaNavigate(page, "/settings");
     await expect(page.locator("#algodToken")).toHaveValue("private-token");
-    await page.locator("#algodHost").fill("https://other-node.example");
+    const host = page.locator("#algodHost");
+    // Neither a cleared field nor retyping a character costs the token.
+    await host.fill("");
+    await host.blur();
+    await expect(page.locator(".p-toast-message").first()).toContainText("full address");
+    expect(await config(page)).toMatchObject({ algod: "https://my-node.example", algodToken: "private-token" });
+    await host.fill("https://my-node.exampl");
+    await host.fill("https://my-node.example");
+    await host.blur();
+    expect((await config(page)).algodToken).toBe("private-token");
+
+    await host.fill("https://other-node.example");
+    await host.blur();
     await expect(page.locator("#algodToken")).not.toHaveValue("private-token");
     await expect.poll(async () => (await config(page)).algod).toBe("https://other-node.example");
     expect((await config(page)).algodToken).not.toBe("private-token");

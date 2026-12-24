@@ -14,7 +14,7 @@ import {
   admitEnvelope,
   admitTransactions,
   countPending,
-  sanitizePeerMetadata,
+  sanitizeWalletConnectPeer,
 } from "../scripts/liquid/guards";
 import { checkTransactionGroup, findGenesisMismatch } from "../scripts/dappRequestChecks";
 import { requestTxIds } from "../scripts/requestSignatures";
@@ -101,9 +101,9 @@ const state: WalletConnectState = {
   requestById: {},
 };
 
-/** Peer metadata for display: length-capped, every field present, only https links (AW-2026-137). */
+/** Peer metadata for display: length-capped, every field present (AW-2026-137). */
 const displayPeer = (meta: WalletConnectPeerMeta | null | undefined) =>
-  sanitizePeerMetadata({
+  sanitizeWalletConnectPeer({
     url: meta?.url ?? "",
     name: meta?.name ?? "",
     description: meta?.description ?? "",

@@ -52,7 +52,8 @@
           <div class="col-12 md:col-10">
             <InputText
               id="algodHost"
-              v-model="algodHost"
+              :modelValue="algodHost"
+              @change="hostEntered('algodHost', $event.target.value)"
               :disabled="env != 'custom'"
               class="w-full"
             />
@@ -103,7 +104,8 @@
           <div class="col-12 md:col-10">
             <InputText
               id="participationHost"
-              v-model="participationHost"
+              :modelValue="participationHost"
+              @change="hostEntered('participationHost', $event.target.value)"
               type="text"
               :disabled="env != 'custom'"
               class="w-full"
@@ -139,7 +141,8 @@
           <div class="col-12 md:col-10">
             <InputText
               id="indexerHost"
-              v-model="indexerHost"
+              :modelValue="indexerHost"
+              @change="hostEntered('indexerHost', $event.target.value)"
               type="text"
               :disabled="env != 'custom'"
               class="w-full"
@@ -340,7 +343,7 @@
 import { mapActions } from "vuex";
 import MainLayout from "../layouts/Main.vue";
 import { getWalletBrandName } from "@/scripts/branding";
-import { tokenForHost } from "@/scripts/nodeHosts";
+import { isNodeHost, tokenForHost } from "@/scripts/nodeHosts";
 import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 
 export default {
@@ -593,6 +596,12 @@ export default {
     },
     languageUpdated() {
       this.setLanguage(this.$i18n.locale);
+    },
+    // Applied when the user has finished typing: each half-typed address would otherwise be stored,
+    // and count as another server, which costs the token of the present one (AW-2026-134).
+    hostEntered(field, host) {
+      if (isNodeHost(host)) this[field] = host.trim();
+      else this.openError(this.$t("settings.invalid_host"));
     },
     updateConfig() {
       const publicListItem1 = this.publicList.find(

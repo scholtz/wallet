@@ -34,11 +34,15 @@ export function hostsForNetworkSwitch(next: NetworkHosts): Required<NetworkHosts
 
 const originOf = (host: string): string | undefined => {
   try {
-    return new URL(host).origin;
+    const url = new URL(host.trim());
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : undefined;
   } catch {
     return undefined;
   }
 };
+
+/** A complete http(s) address, the only thing a node client can be created with. */
+export const isNodeHost = (host: string): boolean => originOf(host) !== undefined;
 
 /**
  * The token to use after a host was changed in the settings. A listed public provider gets its

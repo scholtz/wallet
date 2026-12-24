@@ -174,6 +174,30 @@ export function sanitizePeerMetadata<T extends PeerMetadataLike>(peer: T): T {
 }
 
 /**
+ * WalletConnect peers: the same caps, but the address is kept as the text the app declared, also
+ * without a scheme or with http. It is the only hint that a familiar name belongs to somebody
+ * else. Make links of it with `peerLink` only.
+ */
+export function sanitizeWalletConnectPeer<T extends PeerMetadataLike>(peer: T): T {
+  const url: unknown = peer.url; // unknown: untrusted data from a remote peer, checked right here
+  return {
+    ...sanitizePeerMetadata(peer),
+    url: typeof url === "string" ? url.slice(0, MAX_METADATA_FIELD) : "",
+  };
+}
+
+/** The https link for an address declared by a peer; undefined when it must stay plain text. */
+export function peerLink(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const candidate = /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(url) ? url : `https://${url.replace(/^\/\//, "")}`;
+  try {
+    return new URL(candidate).protocol === "https:" ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Transaction types a dApp may ask the wallet to sign. Each has type-specific rows in the
  * request table; state proofs and heartbeats have none and no dApp legitimately sends them
  * (AW-2026-081).

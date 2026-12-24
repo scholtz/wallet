@@ -614,6 +614,7 @@
     "application_create": "создание"
   },
   "settings": {
+    "invalid_host": "Введите полный адрес узла, например https://node.example.com. Пока используется прежний.",
     "title": "Настройки",
     "server": "Сервер",
     "environment": "Окружение",
