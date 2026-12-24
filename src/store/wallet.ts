@@ -1085,6 +1085,9 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     }
   },
   async logout({ commit, dispatch }) {
+    // Work started before now (a decryption, a signature) must not add anything any more; the
+    // number goes up once more together with the `logout` commit.
+    nextWalletSession();
     // First, before any await: a Ledger request must not start or complete into
     // a session that is closing.
     commit("signer/ledgerPendingReset", null, { root: true });
@@ -1129,8 +1132,10 @@ const actionHandlers: Record<string, WalletActionHandler> = {
     // Together and without an await: a save that is still running belongs to the old session.
     endWalletSession();
     commit("logout");
-    // Again, last: something signed during the awaits above may have derived keys once more.
+    // Again, last: something signed during the awaits above may have derived keys once more, or
+    // cached its signature.
     clearDerivedKeys();
+    commit("signer/clearSignedCache", null, { root: true });
   },
   async prolong({ commit }) {
     await commit("prolong");
@@ -2225,6 +2230,7 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         console.error("Could not read the remaining wallets", err);
         clearHadWalletMarker();
       }
+      nextWalletSession();
       clearDerivedKeys();
       commit("signer/ledgerPendingReset", null, { root: true });
       commit("signer/clearSignedCache", null, { root: true });
@@ -2255,6 +2261,7 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       endWalletSession();
       commit("logout");
       clearDerivedKeys();
+      commit("signer/clearSignedCache", null, { root: true });
     }
     return true;
   },

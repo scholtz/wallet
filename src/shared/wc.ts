@@ -18,6 +18,7 @@ import {
 } from "../scripts/liquid/guards";
 import { checkTransactionGroup, findGenesisMismatch } from "../scripts/dappRequestChecks";
 import { requestTxIds } from "../scripts/requestSignatures";
+import { currentWalletSession } from "../scripts/walletSession";
 
 interface WalletConnectRecord {
   id: string;
@@ -187,16 +188,15 @@ const handleSessionRequest = (
   });
 
   const data = JSON.stringify(connector.session);
+  const walletSession = currentWalletSession();
+  const { name } = store.state.wallet;
   store
     .dispatch("wallet/encrypt", { data })
-    .then((cipher) =>
-      wcTable.add({
-        id: connector.clientId,
-        name: store.state.wallet.name,
-        addr: address,
-        data: cipher,
-      })
-    )
+    .then(async (cipher) => {
+      // Never stored under the name of a wallet opened meanwhile.
+      if (walletSession !== currentWalletSession()) return;
+      await wcTable.add({ id: connector.clientId, name, addr: address, data: cipher });
+    })
     .catch((error) => console.error("WC session persistence failed", error));
 };
 
@@ -415,11 +415,18 @@ export default (() => ({
     clear();
     const store = requireStore();
     const name = store.state.wallet.name;
-    await wcTable.where({ name }).each(async ({ addr, data }) => {
-      const plain = await store.dispatch("wallet/decrypt", { data });
-      const session = JSON.parse(plain) as WalletConnectV1Session;
-      restoreConnector(addr, session);
-    });
+    const walletSession = currentWalletSession();
+    for (const { addr, data } of await wcTable.where({ name }).toArray()) {
+      try {
+        const plain = await store.dispatch("wallet/decrypt", { data });
+        // A connector created after the wallet was closed would stay connected for the next one.
+        if (walletSession !== currentWalletSession()) return;
+        restoreConnector(addr, JSON.parse(plain) as WalletConnectV1Session);
+      } catch (error) {
+        // One unreadable record must not keep the other connections from coming back.
+        console.error("Failed to restore a WalletConnect v1 session", error);
+      }
+    }
   },
   createConnector: (uri: string, address: string) => {
     const connector = new WalletConnect({

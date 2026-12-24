@@ -413,6 +413,7 @@ const actions: ActionTree<LiquidState, RootState> = {
     { commit, dispatch, state, rootState },
     { requestId, payload }: { requestId: string; payload: string },
   ) {
+    const walletSession = currentWalletSession();
     const session = state.sessions.find((s) => s.requestId === requestId);
     if (!session) {
       return;
@@ -429,6 +430,8 @@ const actions: ActionTree<LiquidState, RootState> = {
       console.error("Undecodable Liquid Auth message", error);
       return;
     }
+    // The wallet was closed while decoding: its requests do not belong to the next one.
+    if (walletSession !== currentWalletSession()) return;
     if (isLiquidResponse(message)) {
       // The wallet never sends requests, so responses are unexpected — ignore.
       return;
@@ -600,6 +603,7 @@ const actions: ActionTree<LiquidState, RootState> = {
           });
           return;
         }
+        if (walletSession !== currentWalletSession()) return;
         // AW-2026-051: a session linked to one account may only ask it for signatures.
         const admission = admitSignData({
           rawCount: rawItems.length,

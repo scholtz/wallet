@@ -9,6 +9,7 @@ import wc from "../shared/wc";
 import { requestTxIds } from "../scripts/requestSignatures";
 import WCKeyValueStore from "../shared/WCKeyValueStore";
 import { createWalletConnectSessions } from "../shared/wcLifecycle";
+import { currentWalletSession } from "../scripts/walletSession";
 import type { RootState } from "./index";
 import type { GenesisNetwork } from "./publicData";
 import { bytesToBase64, type Arc60StdSigData } from "../scripts/encoding/arc60";
@@ -385,6 +386,8 @@ const actions: ActionTree<WcState, RootState> = {
           await invalid("Invalid sign data request.");
           return;
         }
+        // The wallet was closed while decoding: its requests do not belong to the next one.
+        if (session.closed) return;
         // AW-2026-051: only accounts approved for this session may be asked to sign data.
         const admission = admitSignData({
           rawCount: rawItems.length,
@@ -623,6 +626,7 @@ const actions: ActionTree<WcState, RootState> = {
     if (!web3wallet) {
       throw new Error("WalletConnect session is not initialized");
     }
+    let ended = false;
     try {
       await web3wallet.disconnectSession({
         topic,
@@ -631,15 +635,20 @@ const actions: ActionTree<WcState, RootState> = {
           message: "User disconnected.",
         },
       });
+      ended = true;
     } finally {
       // The library sends `session_delete` only when the other side disconnects (AW-2026-133).
-      await dispatch("dropRequests", { topic });
+      // A failed disconnect may leave the session alive: its requests can then still be answered.
+      if (ended || !web3wallet.getActiveSessions()[topic]) {
+        await dispatch("dropRequests", { topic });
+      }
     }
     await dispatch("refreshActiveSessions");
   },
   async enableWc1({ commit }) {
+    const session = currentWalletSession();
     await wc.restore();
-    commit("setWc1Enabled", true);
+    if (session === currentWalletSession()) commit("setWc1Enabled", true);
   },
   async rejectSession({ commit, state }, payload: RejectSessionPayload) {
     const { web3wallet } = state;

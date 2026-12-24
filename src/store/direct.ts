@@ -531,6 +531,7 @@ const actions: ActionTree<DirectState, RootState> = {
           refuse(envelope);
           return;
         }
+        const walletSession = currentWalletSession();
         let items: Awaited<ReturnType<typeof decodeArc60Items>>;
         try {
           items = await decodeArc60Items(rawItems);
@@ -542,6 +543,8 @@ const actions: ActionTree<DirectState, RootState> = {
           });
           return;
         }
+        // The wallet was closed while decoding: its requests do not belong to the next one.
+        if (walletSession !== currentWalletSession()) return;
         const admission = admitSignData({
           rawCount: rawItems.length,
           signers: items.map((item) => item.signer),
@@ -602,6 +605,7 @@ const actions: ActionTree<DirectState, RootState> = {
     { commit, dispatch, state, rootState },
     { addresses }: { addresses: string[] },
   ) {
+    const walletSession = currentWalletSession();
     const pending = state.pendingEnable;
     const dappOrigin = state.popup.dappOrigin;
     if (!pending || !dappOrigin) {
@@ -642,9 +646,11 @@ const actions: ActionTree<DirectState, RootState> = {
     } catch (error) {
       // Persisting the grant failed (e.g. unreadable wallet record): the dApp has not been
       // answered yet, so restore the request and let the user retry or reject.
-      commit("setPendingEnable", pending);
+      if (walletSession === currentWalletSession()) commit("setPendingEnable", pending);
       throw error;
     }
+    // Closing the wallet has already answered the site.
+    if (walletSession !== currentWalletSession()) return;
     directChannel.send(
       buildDirectResponse(pending.id, DirectReference.enableResponse, {
         providerId: DIRECT_WALLET_PROVIDER_ID,

@@ -2,6 +2,8 @@
 // ends (AW-2026-133). Requests are put in the store the way the transports do; no relay is used.
 import { test, expect, type Page } from "@playwright/test";
 import algosdk from "algosdk";
+import { generateMnemonic } from "@scure/bip39";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 import {
   activeAccount,
   commitStore,
@@ -9,6 +11,7 @@ import {
   setupFreshWallet,
   spaNavigate,
 } from "../support/wallet";
+import { LiquidReference, buildRequest, encodeLiquidMessage } from "../../src/scripts/liquid/protocol";
 import { MAINNET_GENESIS_HASH, mockAccount, mockAlgod } from "../support/chain";
 
 interface StoreHost extends Element {
@@ -18,7 +21,9 @@ interface StoreHost extends Element {
         $store: {
           state: {
             signer: { signed: Record<string, Uint8Array> };
-            wc: { requests: object[]; signDataRequests: object[] };
+            wc: { requests: object[]; signDataRequests: object[]; connectors: object[]; wc1Enabled?: boolean };
+            liquid: { requests: object[] };
+            wallet: { name: string };
           };
           commit: (type: string, payload?: object) => void;
           dispatch: (type: string, payload?: object) => Promise<object | undefined>;
@@ -316,5 +321,151 @@ test.describe("Review before signing", () => {
     });
     // The request of the other session stays.
     expect(await pending(page)).toEqual({ signatures: 0, requests: 0, signData: 1 });
+  });
+
+  test("a disconnect that fails keeps the requests of the session (AW-2026-133)", async ({ page }) => {
+    await mockAccount(page);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    await injectWalletConnectPayment(page, address, algosdk.generateAccount().addr.toString());
+    const failed = await page.evaluate(async () => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      if (!store) throw new Error("no store");
+      store.commit("wc/setWeb3wallet", {
+        getActiveSessions: () => ({ "topic-1": { topic: "topic-1" } }),
+        disconnectSession: async () => {
+          throw new Error("relay unreachable");
+        },
+      });
+      return store.dispatch("wc/disconnectSession", { topic: "topic-1" }).then(
+        () => "",
+        (error: Error) => error.message,
+      );
+    });
+    expect(failed).toBe("relay unreachable");
+    expect((await pending(page)).requests).toBe(1);
+  });
+
+  test("a signature finished after the wallet was closed is not kept (AW-2026-131)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await mockAlgod(page);
+    await setupFreshWallet(page);
+    // An HD key is derived anew for each signature, which takes longer than closing the wallet.
+    const mnemonic = generateMnemonic(wordlist, 256);
+    const result = await page.evaluate(async (phrase) => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      if (!store) throw new Error("no store");
+      const from = String(
+        await store.dispatch("wallet/addHdWalletAccount", { name: "HD", mnemonic: phrase }),
+      );
+      const tx = await store.dispatch("algod/preparePayment", { payTo: from, payFrom: from, amount: 1 });
+      const signed = () => Object.keys(store.state.signer.signed).length;
+      await store.dispatch("signer/signTransaction", { from, tx });
+      const open = signed();
+      const late = store.dispatch("signer/signTransaction", { from, tx });
+      await store.dispatch("wallet/logout");
+      return { open, late: !!(await late), closed: signed() };
+    }, mnemonic);
+    // The error is shown to the user; the caller gets no signature.
+    expect(result).toEqual({ open: 1, late: false, closed: 0 });
+  });
+
+  test("a dApp message decoded after the wallet was closed is dropped (AW-2026-131)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: address,
+      receiver: address,
+      amount: 1,
+      suggestedParams,
+    });
+    const payloads = await Promise.all(
+      [1, 2].map(() =>
+        encodeLiquidMessage(
+          buildRequest(LiquidReference.signTransactionsRequest, {
+            providerId: "test",
+            txns: [{ txn: Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString("base64") }],
+          }),
+        ),
+      ),
+    );
+    const result = await page.evaluate(
+      async ([addr, first, second]) => {
+        const host = document.querySelector("#app") as StoreHost | null;
+        const store = host?.__vue_app__?.config.globalProperties.$store;
+        if (!store) throw new Error("no store");
+        store.commit("liquid/upsertSession", {
+          requestId: "r1",
+          origin: "https://liquid.example",
+          address: addr,
+          status: "connected",
+        });
+        await store.dispatch("liquid/handleMessage", { requestId: "r1", payload: first });
+        const open = store.state.liquid.requests.length;
+        const late = store.dispatch("liquid/handleMessage", { requestId: "r1", payload: second });
+        await store.dispatch("wallet/logout");
+        await late;
+        return { open, closed: store.state.liquid.requests.length };
+      },
+      [address, ...payloads],
+    );
+    expect(result).toEqual({ open: 1, closed: 0 });
+  });
+
+  test("a WalletConnect v1 connection is not restored into a closed wallet (AW-2026-132)", async ({
+    page,
+  }) => {
+    await page.routeWebSocket(/bridge\.example/, () => undefined);
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const result = await page.evaluate(async (addr) => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      if (!store) throw new Error("no store");
+      const data = await store.dispatch("wallet/encrypt", {
+        data: JSON.stringify({
+          connected: true,
+          accounts: [addr],
+          chainId: 4160,
+          bridge: "https://bridge.example",
+          key: "ab".repeat(32),
+          clientId: "client-1",
+          clientMeta: null,
+          peerId: "peer-1",
+          peerMeta: { name: "Old dApp", url: "https://old.example", description: "", icons: [] },
+          handshakeId: 1,
+          handshakeTopic: "topic",
+        }),
+      });
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("AWallet");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const put = open.result.transaction("wc", "readwrite").objectStore("wc");
+          const request = put.put({ id: "client-1", name: store.state.wallet.name, addr, data });
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      });
+      await store.dispatch("wc/enableWc1");
+      const open = store.state.wc.connectors.length;
+      const late = store.dispatch("wc/enableWc1");
+      await store.dispatch("wallet/logout");
+      await late;
+      return { open, closed: store.state.wc.connectors.length, enabled: !!store.state.wc.wc1Enabled };
+    }, address);
+    expect(result).toEqual({ open: 1, closed: 0, enabled: false });
   });
 });
