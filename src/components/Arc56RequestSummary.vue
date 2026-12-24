@@ -8,6 +8,7 @@ import {
   arc56TrustDescKey,
   ownersForDisplay,
 } from "@/scripts/arc56/decode";
+import { useStore } from "@/store";
 import { useArc56Summaries, type AppCallSummary, type AppCallTxnEntry } from "@/composables/useArc56Summaries";
 import Arc56OwnerLinks from "./Arc56OwnerLinks.vue";
 
@@ -16,6 +17,10 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const store = useStore();
+// A node the user configured by hand can report any program: never presented as confirmed.
+const unverifiedNode = (summary: AppCallSummary) =>
+  store.state.config.env === "custom" && summary.decoded.trust === "verified";
 const { summaries, loading } = useArc56Summaries(() => props.transactions);
 
 const displayOwners = (summary: AppCallSummary) =>
@@ -43,7 +48,14 @@ const isSingleAppCall = computed(
     </div>
     <template v-else-if="isSingleAppCall">
       <h4 class="m-0 mb-2">{{ t("arc56.summary_title") }}</h4>
-      <Message :severity="arc56TrustSeverity(summaries[0].decoded.trust)" class="m-0 mb-2">
+      <Message v-if="unverifiedNode(summaries[0])" severity="warn" class="m-0 mb-2">
+        {{ t("arc56.reason_unverified_node") }}
+      </Message>
+      <Message
+        v-else
+        :severity="arc56TrustSeverity(summaries[0].decoded.trust)"
+        class="m-0 mb-2"
+      >
         <div class="arc56-trust-title">{{ t(arc56TrustTitleKey(summaries[0].decoded.trust)) }}</div>
         <div class="arc56-trust-desc">{{ t(arc56TrustDescKey(summaries[0].decoded.trust)) }}</div>
       </Message>
@@ -67,6 +79,13 @@ const isSingleAppCall = computed(
             <td>{{ t("arc56.summary_app", { appIndex: summary.appIndex }) }}</td>
             <td>
               <Badge
+                v-if="unverifiedNode(summary)"
+                v-tooltip="t('arc56.reason_unverified_node')"
+                severity="warn"
+                :value="t('arc56.risk_warning')"
+              />
+              <Badge
+                v-else
                 :severity="arc56TrustBadgeSeverity(summary.decoded.trust)"
                 :value="t(arc56TrustTitleKey(summary.decoded.trust))"
               />

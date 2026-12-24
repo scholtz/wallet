@@ -9,7 +9,10 @@
       :compare-deployed="compareDeployed"
       class="mb-3"
     />
+    <!-- The application is looked up on the selected network: for a transaction of another one that
+         would describe an unrelated contract with the same id. -->
     <Arc56CallDetails
+      v-if="genesisOk"
       :app-index="BigInt(txn.applicationCall?.appIndex ?? 0)"
       :txn="txn"
       :current-index="currentIndex"
@@ -85,11 +88,10 @@ const store = useStore();
 
 const contents = computed(() => describeAppContents(props.txn, algosdk.encodeAddress));
 const review = computed(() => describeApplicationCall(props.txn));
+const genesisOk = computed(() => checkTxGenesis(props.txn, store.state.config.env) === "ok");
 // A program can only be compared with the deployed one on the network the wallet's node serves;
 // a hand-configured node can serve any chain.
 const compareDeployed = computed(
-  () =>
-    store.state.config.env !== "custom" &&
-    checkTxGenesis(props.txn, store.state.config.env) === "ok",
+  () => store.state.config.env !== "custom" && genesisOk.value,
 );
 </script>

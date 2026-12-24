@@ -10,6 +10,11 @@ import TransactionGroupSimulation from "../components/TransactionGroupSimulation
 import TxReviewDetails from "../components/TxReviewDetails.vue";
 import algosdk from "algosdk";
 import { describeArc200Call } from "@/scripts/arc200Call";
+import {
+  describeApplicationCall,
+  isLifecycle,
+  type ApplicationCallReview,
+} from "@/scripts/direct/appCall";
 import formatCurrency from "../scripts/numbers/formatCurrency";
 import { isAssetOptIn } from "../scripts/transactionTypes";
 import { findGenesisMismatch } from "../scripts/dappRequestChecks";
@@ -33,6 +38,8 @@ interface TransactionTableEntry {
   from: string;
   toBeSigned: boolean;
   falcon1024: boolean;
+  /** What an application call does (undefined for other types). */
+  app?: ApplicationCallReview;
 }
 
 interface SignAllState {
@@ -119,16 +126,20 @@ onMounted(async () => {
       from: fromAddress,
       toBeSigned: await toBeSigned(txn),
       falcon1024: false,
+      app: describeApplicationCall(txn),
     });
     index++;
   }
   state.transactions = data;
-  // An asset configuration, freeze or clawback is irreversible and its target is only in the
-  // details: those rows start expanded, so they are not signed without being seen.
+  // An asset configuration, freeze, clawback or a call that changes, removes or leaves a contract
+  // is irreversible and its target is only in the details: those rows start expanded, so they are
+  // not signed without being seen.
   state.expandedTransactions = data.filter(
     (entry) =>
       entry.txn.type === "acfg" ||
       entry.txn.type === "afrz" ||
+      entry.app?.kind === "create" ||
+      (entry.app && entry.app.risk !== "none") ||
       (entry.txn.type === "axfer" && !!entry.txn.assetTransfer?.assetSender),
   );
   await refreshFalconSigners();
@@ -194,6 +205,10 @@ const getCloseTo = (txn: algosdk.Transaction): string => {
     txn?.payment?.closeRemainderTo ?? txn?.assetTransfer?.closeRemainderTo;
   return closeAddr ? closeAddr.toString() : "";
 };
+
+/** Create, update and delete by name, every other call by its on-complete action. */
+const appActionLabel = (app: ApplicationCallReview): string =>
+  isLifecycle(app) ? t(`connect.direct.app_kind_${app.kind}`) : app.onComplete;
 
 /** The recipient of a payment, asset or ARC-200 transfer, "" for every other transaction. */
 const receiverOf = (txn: algosdk.Transaction): string =>
@@ -603,6 +618,12 @@ const arc56SummaryTransactions = computed(() =>
                   ? t("pay.asset_optin")
                   : slotProps.data.type
               }}
+              <Badge
+                v-if="slotProps.data.app"
+                :severity="slotProps.data.app.risk === 'none' ? 'secondary' : 'danger'"
+                :value="appActionLabel(slotProps.data.app)"
+                data-testid="signall-app-action"
+              />
             </template>
           </Column>
           <Column field="from" :header="t('connect.from')" :sortable="true">
@@ -620,8 +641,8 @@ const arc56SummaryTransactions = computed(() =>
               <span v-else-if="slotProps.data.txn?.type == 'pay'">{{
                 store.state.config.tokenSymbol
               }}</span>
-              <span v-else-if="describeArc200Call(slotProps.data.txn)">
-                {{ t("connect.app") }} {{ slotProps.data.txn.applicationCall?.appIndex }}
+              <span v-else-if="slotProps.data.app?.appIndex" data-testid="signall-app-id">
+                {{ t("connect.app") }} {{ slotProps.data.app.appIndex }}
               </span>
               <span v-else>-</span>
             </template>

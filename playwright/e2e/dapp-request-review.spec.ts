@@ -535,4 +535,105 @@ test.describe("Review before signing", () => {
     expect((await name.innerText()).trim().length).toBeLessThanOrEqual(512);
     await expect(page.locator('[href^="http://plain.example"], [src^="http://plain.example"]')).toHaveCount(0);
   });
+
+  test("the Sign all page names and opens a contract deletion (AW-2026-126)", async ({ page }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const { address } = await createBasicAccount(page, "Basic Account");
+    const call = (appIndex: number, onComplete: algosdk.OnApplicationComplete) =>
+      Buffer.from(
+        algosdk.encodeUnsignedTransaction(
+          algosdk.makeApplicationCallTxnFromObject({ sender: address, appIndex, onComplete, suggestedParams }),
+        ),
+      ).toString("base64");
+    const payload = await encodeLiquidMessage(
+      buildRequest(LiquidReference.signTransactionsRequest, {
+        providerId: "test",
+        txns: [
+          { txn: call(4242, algosdk.OnApplicationComplete.DeleteApplicationOC) },
+          { txn: call(4343, algosdk.OnApplicationComplete.NoOpOC) },
+        ],
+      }),
+    );
+    await commitStore(page, "liquid/upsertSession", {
+      requestId: "r1",
+      origin: "https://liquid.example",
+      address,
+      status: "connected",
+    });
+    await dispatchStore(page, "liquid/handleMessage", { requestId: "r1", payload });
+    await page.evaluate(async () => {
+      const host = document.querySelector("#app") as StoreHost | null;
+      const store = host?.__vue_app__?.config.globalProperties.$store;
+      const request = store?.state.liquid.requests[0] as { transactions: { txn: object }[] };
+      await store?.dispatch("signer/toSignArray", { txs: request.transactions.map((tx) => tx.txn) });
+    });
+    await spaNavigate(page, "/signAll");
+    await expect(page.getByTestId("signall-app-action")).toHaveText(["Delete application", "NoOp"]);
+    await expect(page.getByTestId("signall-app-id")).toHaveText([/4242/, /4343/]);
+    // Only the deletion starts opened.
+    await expect(page.locator(".p-datatable-row-expansion")).toHaveCount(1);
+  });
+
+  test("a contract is not called verified on the word of a node set by hand (AW-2026-125)", async ({
+    page,
+  }) => {
+    const program = new Uint8Array([10, 129, 1]);
+    await mockAccount(page);
+    await mockAlgod(page);
+    await page.route(/\/v2\/applications\/77/, (route) =>
+      route.fulfill({
+        json: {
+          id: 77,
+          params: {
+            creator: algosdk.getApplicationAddress(1).toString(),
+            "approval-program": Buffer.from(program).toString("base64"),
+            "clear-state-program": Buffer.from(program).toString("base64"),
+          },
+        },
+      }),
+    );
+    // The registry knows this program and the method.
+    await page.route(/arc56-registry\//i, (route) =>
+      route.request().url().endsWith(".arc56.json")
+        ? route.fulfill({
+            json: {
+              name: "Known token",
+              methods: [
+                {
+                  name: "arc200_transfer",
+                  args: [
+                    { name: "to", type: "address" },
+                    { name: "value", type: "uint256" },
+                  ],
+                  returns: { type: "bool" },
+                },
+              ],
+            },
+          })
+        : route.fulfill({ status: 404, json: {} }),
+    );
+    await setupFreshWallet(page);
+    const account = await activeAccount(page);
+    const receiver = algosdk.generateAccount().addr.toString();
+    const txn = algosdk.encodeUnsignedTransaction(arc200Transfer(account, receiver, 5n));
+    const path = `/sign/${account}/${Buffer.from(txn).toString("base64url")}`;
+    const verified = page.locator(".arc56-trust-title");
+    await spaNavigate(page, path);
+    await expect(page.getByText("Known token")).toBeVisible();
+    await expect(verified).toBeVisible();
+    await expect(page.getByTestId("arc56-unverified-node")).toHaveCount(0);
+
+    await spaNavigate(page, `/account/${account}`);
+    await expect(page.locator("h1")).toContainText("Account overview");
+    await dispatchStore(page, "config/setHosts", {
+      env: "custom",
+      envName: "Custom",
+      algod: "https://my-node.example",
+      algodToken: "token",
+    });
+    await spaNavigate(page, path);
+    await expect(page.getByTestId("arc56-unverified-node")).toBeVisible();
+    await expect(verified).toHaveCount(0);
+  });
 });
