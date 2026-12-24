@@ -4,6 +4,7 @@ This document tracks the evolution of AWallet, an open-source Algorand wallet, s
 
 ## 2026-12
 
+- Biatec Wallet has a new logo: the green Biatec badge in the navigation bar, with matching browser tab, home screen and link preview images.
 - Fixed exporting the recovery phrase and the Shamir backup of basic accounts: after the wallet had been closed and opened again, both failed with an error. If you could not back up an account because of this, please do it now from the account's Export page.
 - The signing page now shows what is inside a smart contract call: the method and its arguments (for example who receives an ARC-200 token and how much), and the accounts, assets, applications and storage boxes it uses. It also tells you when a transaction belongs to a group, and in which rounds it is valid.
 - Requests from apps over WalletConnect and Liquid Auth now show the amount, asset and receiver of every transaction (also of ARC-200 tokens) right next to the "Sign all" button, and the "Sign all" page has a receiver column and names what a smart contract call does (for example deleting an application). Requests to sign data (logins) open by themselves and are signed one by one. A contract's "trusted" badge is no longer shown when the same request also sends funds to somebody else.
