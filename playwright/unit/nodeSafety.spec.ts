@@ -1,7 +1,7 @@
 // Checks on what a node says and what a node is given (AW-2026-134, AW-2026-135).
 import { test, expect } from "@playwright/test";
 import { checkSuggestedRounds } from "../../src/scripts/nodeRounds";
-import { PUBLIC_NODE_TOKEN, hostsForNetworkSwitch } from "../../src/scripts/nodeHosts";
+import { PUBLIC_NODE_TOKEN, hostsForNetworkSwitch, tokenForHost } from "../../src/scripts/nodeHosts";
 
 test.describe("checkSuggestedRounds (AW-2026-135)", () => {
   test("accepts the usual window, with and without an indexer round", () => {
@@ -44,5 +44,28 @@ test.describe("hostsForNetworkSwitch (AW-2026-134)", () => {
 
   test("a network without nodes leaves the user's configuration alone", () => {
     expect(hostsForNetworkSwitch({ algod: "", participation: "", indexer: "" })).toBeUndefined();
+  });
+});
+
+test.describe("tokenForHost (AW-2026-134)", () => {
+  const providers = [
+    { host: "https://public.example", token: "public-token" },
+    { host: "https://free.example" },
+  ];
+  const change = (from: string, to: string) => tokenForHost(providers, { from, to }, "secret");
+
+  test("a listed provider gets its own token", () => {
+    expect(change("https://mine.example", "https://public.example")).toBe("public-token");
+    expect(change("https://mine.example", "https://free.example")).toBe(PUBLIC_NODE_TOKEN);
+  });
+  test("another server never gets the token, not even while its address is typed", () => {
+    expect(change("https://mine.example", "https://other.example")).toBe(PUBLIC_NODE_TOKEN);
+    expect(change("https://mine.example", "https://mine.example.evil.example")).toBe(PUBLIC_NODE_TOKEN);
+    expect(change("https://mine.example", "http://mine.example")).toBe(PUBLIC_NODE_TOKEN);
+    expect(change("https://mine.example", "https://mine.example:8443")).toBe(PUBLIC_NODE_TOKEN);
+    expect(change("", "")).toBe(PUBLIC_NODE_TOKEN);
+  });
+  test("a corrected path on the same server keeps it", () => {
+    expect(change("https://mine.example", "https://mine.example/algod")).toBe("secret");
   });
 });

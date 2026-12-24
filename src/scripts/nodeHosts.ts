@@ -31,3 +31,27 @@ export function hostsForNetworkSwitch(next: NetworkHosts): Required<NetworkHosts
     indexerToken: next.indexerToken || PUBLIC_NODE_TOKEN,
   };
 }
+
+const originOf = (host: string): string | undefined => {
+  try {
+    return new URL(host).origin;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The token to use after a host was changed in the settings. A listed public provider gets its
+ * own; a host typed by hand keeps the present token only on the same server (a corrected path),
+ * otherwise the user enters the new one afterwards.
+ */
+export function tokenForHost(
+  providers: ReadonlyArray<{ host?: string; token?: string }>,
+  change: { from: string; to: string },
+  token: string,
+): string {
+  const provider = providers.find((p) => p.host === change.to);
+  if (provider) return provider.token || PUBLIC_NODE_TOKEN;
+  const origin = originOf(change.to);
+  return origin !== undefined && origin === originOf(change.from) ? token : PUBLIC_NODE_TOKEN;
+}

@@ -120,6 +120,29 @@ test.describe("Node and input safety", () => {
     expect(leaked).toEqual([]);
   });
 
+  test("a host typed in the settings does not get the previous node's token (AW-2026-134)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await page.route(/(my-node|other-node)\.example/, (route) => route.fulfill({ json: {} }));
+    await setupFreshWallet(page);
+    await dispatchStore(page, "config/setHosts", {
+      env: "custom",
+      envName: "Custom",
+      algod: "https://my-node.example",
+      algodToken: "private-token",
+    });
+    await spaNavigate(page, "/settings");
+    await expect(page.locator("#algodToken")).toHaveValue("private-token");
+    await page.locator("#algodHost").fill("https://other-node.example");
+    await expect(page.locator("#algodToken")).not.toHaveValue("private-token");
+    await expect.poll(async () => (await config(page)).algod).toBe("https://other-node.example");
+    expect((await config(page)).algodToken).not.toBe("private-token");
+    // The new node's token is entered afterwards.
+    await page.locator("#algodToken").fill("token-of-the-other");
+    await expect.poll(async () => (await config(page)).algodToken).toBe("token-of-the-other");
+  });
+
   for (const [label, indexerRound] of [
     ["in step with", 100],
     ["behind", 5000],

@@ -340,7 +340,7 @@
 import { mapActions } from "vuex";
 import MainLayout from "../layouts/Main.vue";
 import { getWalletBrandName } from "@/scripts/branding";
-import { PUBLIC_NODE_TOKEN } from "@/scripts/nodeHosts";
+import { tokenForHost } from "@/scripts/nodeHosts";
 import { useLeaveOnLock } from "@/composables/useLeaveOnLock";
 
 export default {
@@ -457,19 +457,23 @@ export default {
       if (this.indexerToken != this.indexerTokenConfig)
         this.indexerToken = this.indexerTokenConfig;
     },
-    algodHost() {
+    algodHost(_host, previous) {
       if (this.algodHost == this.algodHostConfig) return;
-      this.algodToken = this.providerToken(this.algodList, this.algodHost, this.algodToken);
+      this.algodToken = tokenForHost(
+        this.algodList,
+        { from: previous, to: this.algodHost },
+        this.algodToken,
+      );
       this.updateConfig();
     },
     algodToken() {
       if (this.algodToken != this.algodTokenConfig) this.updateConfig();
     },
-    participationHost() {
+    participationHost(_host, previous) {
       if (this.participationHost == this.participationHostConfig) return;
-      this.participationToken = this.providerToken(
+      this.participationToken = tokenForHost(
         this.participationList,
-        this.participationHost,
+        { from: previous, to: this.participationHost },
         this.participationToken,
       );
       this.updateConfig();
@@ -478,11 +482,11 @@ export default {
       if (this.participationToken != this.participationTokenConfig)
         this.updateConfig();
     },
-    indexerHost() {
+    indexerHost(_host, previous) {
       if (this.indexerHost == this.indexerHostConfig) return;
-      this.indexerToken = this.providerToken(
+      this.indexerToken = tokenForHost(
         this.indexerList,
-        this.indexerHost,
+        { from: previous, to: this.indexerHost },
         this.indexerToken,
       );
       this.updateConfig();
@@ -589,12 +593,6 @@ export default {
     },
     languageUpdated() {
       this.setLanguage(this.$i18n.locale);
-    },
-    // A listed public provider gets its own token, never the one of the previous host
-    // (AW-2026-134). A host typed by hand keeps the token next to it.
-    providerToken(list, host, current) {
-      const provider = list.find((p) => p.host === host);
-      return provider ? provider.token || PUBLIC_NODE_TOKEN : current;
     },
     updateConfig() {
       const publicListItem1 = this.publicList.find(

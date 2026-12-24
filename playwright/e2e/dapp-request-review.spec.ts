@@ -509,4 +509,30 @@ test.describe("Review before signing", () => {
     await expect(page.getByTestId("signall-receiver")).toContainText(shortAddress(receiver));
     await expect(page.getByTestId("signall-token-amount")).toContainText("5000000");
   });
+
+  test("a WalletConnect proposal is shown with a bounded name and https links only", async ({ page }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const account = await activeAccount(page);
+    await commitStore(page, "wc/setWeb3wallet", {});
+    await commitStore(page, "wc/addSessionProposal", {
+      id: 5,
+      params: {
+        proposer: {
+          metadata: {
+            name: "N".repeat(5000),
+            description: "",
+            url: "http://plain.example",
+            icons: ["http://plain.example/icon.png"],
+          },
+        },
+      },
+    });
+    await spaNavigate(page, `/account/connect/${account}`);
+    await page.getByRole("tab", { name: /WalletConnect.*2|v2/i }).click();
+    const name = page.getByText(/N{100}/).first();
+    await expect(name).toBeVisible();
+    expect((await name.innerText()).trim().length).toBeLessThanOrEqual(512);
+    await expect(page.locator('[href^="http://plain.example"], [src^="http://plain.example"]')).toHaveCount(0);
+  });
 });
