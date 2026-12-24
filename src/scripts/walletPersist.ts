@@ -69,6 +69,8 @@ export function restoreKeyBytes(account: {
  * save can undo is newer metadata such as a name, a hidden flag or the cached rekey data, which
  * `wallet/syncAccountSigner` refreshes). The one exception is a watch-only copy: it never replaces
  * a persisted one that can sign, because another tab imported the key meanwhile (AW-2026-130).
+ * `deletedWatchOnly` are the watch-only entries this tab is deleting: deleting needs no password for
+ * them, so one whose key another tab imported meanwhile is kept instead of losing the key.
  * A persisted list that is empty is not trusted for dropping: a stale tab then re-adds accounts
  * another tab deleted. That is deliberate: losing a key the user still needs is worse than
  * a deleted one lingering until they delete it again. Legacy persisted entries whose
@@ -78,6 +80,7 @@ export function mergePrivateAccounts<A extends SigningMaterialLike>(
   memory: A[],
   persisted: A[] | undefined,
   known: ReadonlySet<string>,
+  deletedWatchOnly: ReadonlySet<string> = new Set(),
 ): A[] {
   if (!Array.isArray(persisted)) return memory;
   // Corrupt entries (null, primitives) cannot be compared and are ignored.
@@ -107,7 +110,10 @@ export function mergePrivateAccounts<A extends SigningMaterialLike>(
   });
   const have = new Set(kept.map((a) => a.addr));
   const added = persisted.filter(
-    (a) => typeof a.addr === "string" && !have.has(a.addr) && !known.has(a.addr),
+    (a) =>
+      typeof a.addr === "string" &&
+      !have.has(a.addr) &&
+      (!known.has(a.addr) || (deletedWatchOnly.has(a.addr) && signable.has(a.addr))),
   );
   return kept.length === memory.length && added.length === 0 && !upgraded
     ? memory

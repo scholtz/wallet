@@ -354,4 +354,78 @@ test.describe("Keys of a reopened wallet", () => {
     }, address);
     expect(loaded).toEqual({ open: 1, lateCommits: 0, sessions: 0 });
   });
+
+  test("deleting a watch-only account keeps the key another tab imported for it (AW-2026-130)", async ({
+    page,
+    context,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const account = algosdk.generateAccount();
+    const address = account.addr.toString();
+    await dispatchStore(page, "wallet/addPublicAccount", { name: "Watched", addr: address });
+
+    const other = await context.newPage();
+    await mockAccount(other);
+    await other.goto("/");
+    await other.locator("#wallet-pass").fill(DEFAULT_WALLET_PASSWORD);
+    await other.locator("#new_wallet_button_open").click();
+    await expect(other.locator("#new_wallet_button_open")).toHaveCount(0, { timeout: 90000 });
+    expect((await walletState(other)).signable).not.toContain(address);
+
+    await spaNavigate(page, "/new-account/import-ed25519");
+    await page.locator("#mn").fill(algosdk.secretKeyToMnemonic(account.sk));
+    await page.locator("#name").fill("Imported");
+    await page.getByRole("button", { name: "Import account", exact: true }).click();
+    await expect.poll(async () => (await walletState(page)).signable).toContain(address);
+    // The import page is left once the wallet is saved.
+    await expect(page).not.toHaveURL(/import-ed25519/);
+
+    await dispatchStore(other, "wallet/deleteAccount", { name: "Watched", addr: address });
+    await expect(other.locator(".p-toast-message").first()).toContainText("imported in another tab");
+    expect((await walletState(other)).signable).toContain(address);
+    // Now it holds a key: the password is needed, and with it the account goes.
+    await dispatchStore(other, "wallet/deleteAccount", { name: "Imported", addr: address });
+    expect((await walletState(other)).signable).toContain(address);
+    await dispatchStore(other, "wallet/deleteAccount", {
+      name: "Imported",
+      addr: address,
+      pass: DEFAULT_WALLET_PASSWORD,
+    });
+    await lockAndUnlock(other);
+    expect((await walletState(other)).addresses).not.toContain(address);
+  });
+
+  test("deleting a wallet deletes its saved WalletConnect v1 connections (AW-2026-137)", async ({
+    page,
+  }) => {
+    await mockAccount(page);
+    await setupFreshWallet(page);
+    const rows = (add: string[]) =>
+      page.evaluate(
+        (names) =>
+          new Promise<string[]>((resolve, reject) => {
+            const open = indexedDB.open("AWallet");
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const wc = open.result.transaction("wc", "readwrite").objectStore("wc");
+              names.forEach((name) => wc.put({ id: `c-${name}`, name, addr: "A", data: "x" }));
+              const all = wc.getAll();
+              all.onerror = () => reject(all.error);
+              all.onsuccess = () => {
+                open.result.close();
+                resolve(all.result.map((row: { name: string }) => row.name).sort());
+              };
+            };
+          }),
+        add,
+      );
+    const name = await page.evaluate(() => localStorage.getItem("lastUsedWallet") ?? "");
+    expect(name).not.toBe("");
+    expect(await rows([name, "~another wallet"])).toEqual([name, "~another wallet"]);
+    await dispatchStore(page, "wallet/destroyWallet", { pass: "wrong password" });
+    expect(await rows([])).toHaveLength(2);
+    await dispatchStore(page, "wallet/destroyWallet", { pass: DEFAULT_WALLET_PASSWORD });
+    expect(await rows([])).toEqual(["~another wallet"]);
+  });
 });

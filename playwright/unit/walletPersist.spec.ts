@@ -37,6 +37,20 @@ test.describe("mergePrivateAccounts after deleting the last account", () => {
   });
 });
 
+test.describe("mergePrivateAccounts while deleting a watch-only account (AW-2026-130)", () => {
+  const imported = acct("A", { sk: new Uint8Array(64).fill(1) });
+
+  test("a key another tab imported meanwhile survives the deletion", () => {
+    expect(mergePrivateAccounts([], [imported], new Set(["A"]), new Set(["A"]))).toEqual([imported]);
+  });
+  test("an account that is still watch-only is deleted", () => {
+    expect(mergePrivateAccounts([], [acct("A")], new Set(["A"]), new Set(["A"]))).toEqual([]);
+  });
+  test("an account deleted with its key (and the password) is deleted", () => {
+    expect(mergePrivateAccounts([], [imported], new Set(["A"]))).toEqual([]);
+  });
+});
+
 test.describe("mergePrivateAccounts (AW-2026-059)", () => {
   test("keeps an account another tab added since this tab loaded the wallet", () => {
     const memory = [acct("A")];

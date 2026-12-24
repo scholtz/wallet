@@ -413,6 +413,9 @@ const rememberAddresses = (addresses: string[]) => {
   knownAddresses = new Set(addresses);
 };
 
+/** Watch-only accounts whose deletion is being saved: see `mergePrivateAccounts`. */
+const deletedWatchOnly = new Set<string>();
+
 /** Ends the session; run together with the `logout` commit, with no await in between. */
 const endWalletSession = () => {
   nextWalletSession();
@@ -487,7 +490,8 @@ const serializeWalletMergingSharedItems = async (
   const privateAccounts = mergePrivateAccounts(
     wallet.privateAccounts,
     persisted.privateAccounts,
-    known
+    known,
+    deletedWatchOnly
   );
   return {
     data: serializePersistedWallet(wallet, { wc, privateAccounts }),
@@ -1304,6 +1308,7 @@ const actionHandlers: Record<string, WalletActionHandler> = {
       next.splice(Math.min(removedIndex, next.length), 0, ...removed);
       commit("setPrivateAccounts", next);
     };
+    if (target && isWatchOnlyAccount(target)) deletedWatchOnly.add(addr);
     try {
       await commit("deleteAccount", {
         name,
@@ -1324,6 +1329,14 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         );
         return false;
       }
+      if (this.state.wallet.privateAccounts.some((a) => a.addr === addr)) {
+        dispatch(
+          "toast/openError",
+          "The key of this account was imported in another tab, so the account was kept. Delete it again with your password if you do not need the key.",
+          { root: true }
+        );
+        return false;
+      }
       return true;
     } catch (error) {
       // A throwing save must not leave the account removed in memory only.
@@ -1337,6 +1350,8 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         }
       );
       return false;
+    } finally {
+      deletedWatchOnly.delete(addr);
     }
   },
   async addEmailPasswordAccount(
@@ -2239,6 +2254,12 @@ const actionHandlers: Record<string, WalletActionHandler> = {
         wc.clear();
       } catch (err) {
         console.error("Failed to clear WalletConnect v1 state", err);
+      }
+      // Its saved ones too: they are found by wallet name, which a new wallet may reuse.
+      try {
+        await db.wc.where({ name }).delete();
+      } catch (err) {
+        console.error("Failed to delete the WalletConnect v1 sessions", err);
       }
       try {
         await dispatch("direct/reset", null, { root: true });
