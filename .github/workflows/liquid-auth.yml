@@ -42,7 +42,7 @@ jobs:
       URL: https://stage.liquid.biatec.io
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure kubeconfig
         env:
@@ -142,7 +142,7 @@ jobs:
       URL: https://liquid.biatec.io
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure kubeconfig
         env:

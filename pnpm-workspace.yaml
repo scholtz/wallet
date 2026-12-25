@@ -11,3 +11,14 @@ minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - '@vue/language-core@3.3.7'
   - vue-tsc@3.3.7
+# One copy of @ledgerhq/logs: the WebUSB transport and the Algorand app each bring their own, and
+# TypeScript treats their Transport classes as incompatible when the two differ.
+overrides:
+  "@ledgerhq/logs": 6.20.0
+  # Patched releases of transitive dependencies whose parents still ask for a vulnerable version.
+  "ws@>=7.0.0 <7.5.14": ^7.5.14
+  "brace-expansion@>=2.0.0 <2.1.7": ^2.1.7
+  "es-toolkit@<1.53.1": ^1.53.1
+  "bn.js@>=4.0.0 <4.12.3": ^4.12.3
+  "semver@>=7.0.0 <7.8.6": ^7.8.6
+  "terser@>=5.0.0 <5.51.3": ^5.51.3
