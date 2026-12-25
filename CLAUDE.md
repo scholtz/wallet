@@ -8,7 +8,7 @@ AWallet — an open-source Algorand cryptocurrency wallet built with Vue 3 + Typ
 
 ## Commands
 
-This project uses **pnpm** as its package manager (migrated from npm; `pnpm-lock.yaml` is the committed lockfile, `package-lock.json` is gone). A `pnpm-workspace.yaml` carries pnpm-specific policy settings (`allowBuilds`, `minimumReleaseAgeExclude`).
+This project uses **pnpm** as its package manager (migrated from npm; `pnpm-lock.yaml` is the committed lockfile, `package-lock.json` is gone). A `pnpm-workspace.yaml` carries pnpm-specific policy settings (`allowBuilds`, `minimumReleaseAge`, and `overrides` that force patched or single copies of transitive dependencies).
 
 - Install: `pnpm install`
 - Dev server: `pnpm run serve` (Vite, http://localhost:8080)

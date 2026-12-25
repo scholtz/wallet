@@ -13,7 +13,7 @@ jobs:
       - checkout
       - run:
           name: Install pnpm
-          command: npm install -g pnpm@11.10.0
+          command: npm install -g pnpm@11.29.1
       - run:
           name: Install dependencies
           command: pnpm install --frozen-lockfile
