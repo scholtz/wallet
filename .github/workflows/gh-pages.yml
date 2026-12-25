@@ -12,13 +12,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout 🛎️
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 11.10.0
+          version: 11.29.1
       - uses: actions/setup-node@v7
         with:
           node-version: "26.x"
@@ -36,7 +36,7 @@ jobs:
           pnpm run test:unit
 
       - name: Hand the built site to the deploy job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: site
           path: dist
@@ -54,10 +54,10 @@ jobs:
     steps:
       # The deploy action pushes from a checkout of the repository.
       - name: Checkout 🛎️
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Fetch the built site
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: site
           path: dist
