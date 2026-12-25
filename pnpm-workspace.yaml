@@ -8,9 +8,6 @@ allowBuilds:
 # malicious fresh publish cannot enter the lockfile before the registry has taken it down
 # (AW-2026-092). Lockfile-pinned versions are unaffected.
 minimumReleaseAge: 10080
-minimumReleaseAgeExclude:
-  - '@vue/language-core@3.3.7'
-  - vue-tsc@3.3.7
 # One copy of @ledgerhq/logs: the WebUSB transport and the Algorand app each bring their own, and
 # TypeScript treats their Transport classes as incompatible when the two differ.
 overrides:

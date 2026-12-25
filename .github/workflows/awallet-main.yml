@@ -36,16 +36,16 @@ jobs:
       # deploy ("Client.Timeout exceeded while awaiting headers"); with our own credentials
       # the pull is authenticated with this account's (higher) limits.
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Harbor
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ secrets.HARBOR_REGISTRY }}
           username: ${{ secrets.HARBOR_USERNAME }}
@@ -55,7 +55,7 @@ jobs:
       # ("scholtz2/a-wallet:1.YYYY.MM.DD-main") -- only the registry host/project
       # differs between the two push destinations.
       - name: Build and push image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
