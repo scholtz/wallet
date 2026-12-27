@@ -37,7 +37,7 @@
     "@ledgerhq/hw-transport-webusb": "^6.35.0",
     "@popperjs/core": "^2.11.8",
     "@primeuix/themes": "^3.1.1",
-    "@primevue/core": "^4.5.5",
+    "@primevue/core": "^5.0.6",
     "@reown/walletkit": "^1.7.0",
     "@revolist/vue3-datagrid": "^4.35.0",
     "@scure/bip39": "^2.5.0",

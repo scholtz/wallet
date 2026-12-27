@@ -234,8 +234,8 @@ importers:
         specifier: ^3.1.1
         version: 3.1.1
       '@primevue/core':
-        specifier: ^4.5.5
-        version: 4.5.5(vue@3.5.48(typescript@6.0.3))
+        specifier: ^5.0.6
+        version: 5.0.6(vue@3.5.48(typescript@6.0.3))
       '@reown/walletkit':
         specifier: ^1.7.0
         version: 1.7.0(typescript@6.0.3)
@@ -1712,6 +1712,9 @@ packages:
   '@popperjs/core@2.11.8':
     resolution: {integrity: sha512-P1st0aksCrn9sGZhp8GMYwBnQsbvAWsZAX44oXNNvLHGqAOcoVxmjZiohstwQ7SqKnbR47akdNi+uleWD8+g6A==}
 
+  '@primeui/license-manager@1.1.0':
+    resolution: {integrity: sha512-irjhOGs6Xjwh1JhMyXtdUsYCsve6kBySZzDUhS/mWxsjwQm/wSN7oulyP/f5huJKdhZSzaN6rVApwpp4nDWE1g==}
+
   '@primeuix/styled@0.7.4':
     resolution: {integrity: sha512-QSO/NpOQg8e9BONWRBx9y8VGMCMYz0J/uKfNJEya/RGEu7ARx0oYW0ugI1N3/KB1AAvyGxzKBzGImbwg0KUiOQ==}
     engines: {node: '>=12.11.0'}
@@ -1737,6 +1740,11 @@ packages:
   '@primevue/core@4.5.5':
     resolution: {integrity: sha512-JpkXhq1ddc70JdsC3CC4dM+UbeeWuCW/8DpS9dNBfrOk824TLSlRlMEGFyVKqRMn5WPQvYLiy3xXfLQeNdSqhQ==}
     engines: {node: '>=12.11.0'}
+    peerDependencies:
+      vue: ^3.5.0
+
+  '@primevue/core@5.0.6':
+    resolution: {integrity: sha512-Q1OAyANlbd3/CVufEsrAySUa6DrD5xELkc/eqdQP0i+HmSngmW7Tx0qjtbQ23dGJLRf3VVbso3Dm5/P60b8koQ==}
     peerDependencies:
       vue: ^3.5.0
 
@@ -7536,6 +7544,8 @@ snapshots:
 
   '@popperjs/core@2.11.8': {}
 
+  '@primeui/license-manager@1.1.0': {}
+
   '@primeuix/styled@0.7.4':
     dependencies:
       '@primeuix/utils': 0.6.4
@@ -7560,6 +7570,13 @@ snapshots:
     dependencies:
       '@primeuix/styled': 0.7.4
       '@primeuix/utils': 0.6.4
+      vue: 3.5.48(typescript@6.0.3)
+
+  '@primevue/core@5.0.6(vue@3.5.48(typescript@6.0.3))':
+    dependencies:
+      '@primeui/license-manager': 1.1.0
+      '@primeuix/styled': 1.2.0
+      '@primeuix/utils': 0.8.3
       vue: 3.5.48(typescript@6.0.3)
 
   '@primevue/icons@4.5.5(vue@3.5.48(typescript@6.0.3))':
