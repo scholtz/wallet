@@ -207,8 +207,8 @@ importers:
         specifier: ^1.0.3
         version: 1.0.3(@types/node@26.6.12)(supports-color@8.1.1)
       '@folks-finance/algorand-sdk':
-        specifier: ^0.2.6
-        version: 0.2.6(@algorandfoundation/algokit-utils@9.2.3(algosdk@3.9.0))(algosdk@3.9.0)
+        specifier: ^0.3.0
+        version: 0.3.0(@algorandfoundation/algokit-utils@9.2.3(algosdk@3.9.0))(algosdk@3.9.0)
       '@folks-router/js-sdk':
         specifier: ^0.5.1
         version: 0.5.1(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
@@ -1406,8 +1406,8 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@folks-finance/algorand-sdk@0.2.6':
-    resolution: {integrity: sha512-ijKjlIqB5hqFQoVcVvabkX/k13cwtxbI15P7BO8y9pmK+swKtdmTalvLGyom65Ddhqy7y2pjV428KJzYt330CQ==}
+  '@folks-finance/algorand-sdk@0.3.0':
+    resolution: {integrity: sha512-oo2i8OAS1Dwbpdn0jyhTdn/3iiN+GIKTcoqa05m8nnNDfTksPYe9T4rT245HalkeC+1fc772yNTCkMd5ptLrvA==}
     peerDependencies:
       '@algorandfoundation/algokit-utils': ^9.0.0
       algosdk: ^3.0.0
@@ -7139,7 +7139,7 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@folks-finance/algorand-sdk@0.2.6(@algorandfoundation/algokit-utils@9.2.3(algosdk@3.9.0))(algosdk@3.9.0)':
+  '@folks-finance/algorand-sdk@0.3.0(@algorandfoundation/algokit-utils@9.2.3(algosdk@3.9.0))(algosdk@3.9.0)':
     dependencies:
       '@algorandfoundation/algokit-utils': 9.2.3(algosdk@3.9.0)
       algosdk: 3.9.0
